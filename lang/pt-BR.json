@@ -1,0 +1,13 @@
+{
+  "CUBOGEL.Sistema": "Cubo Gelatinoso",
+  "CUBOGEL.Cor.azul": "Azul",
+  "CUBOGEL.Cor.rosa": "Rosa",
+  "CUBOGEL.Cor.verde": "Verde",
+  "CUBOGEL.Cor.amarelo": "Amarelo",
+  "CUBOGEL.Cor.lilas": "Lilás",
+  "CUBOGEL.Cor.cereja": "Cereja",
+  "CUBOGEL.Cor.laranja": "Laranja",
+  "CUBOGEL.Padrao.Nome": "Dado padrão do mundo",
+  "CUBOGEL.Padrao.Nenhum": "Nenhum (cada jogador escolhe)",
+  "CUBOGEL.Padrao.Dica": "Quem ainda não escolheu um conjunto no Dice So Nice passa a rolar o cubo gelatinoso desta cor. Cada jogador continua podendo trocar nas configurações do Dice So Nice."
+}
