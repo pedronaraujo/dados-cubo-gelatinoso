@@ -7,7 +7,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DICE_MODELS } from '/dsn/DiceModels.js';
-import { ajustarMaterial } from '/scripts/materiais.js';
+import { ajustarMaterial, ajustarShader } from '/scripts/materiais.js';
+import { CORES } from '/scripts/cores.js';
 
 const ATLAS = 1024; // tamanho do atlas gravado no .glb
 const TILE = 256;   // quadro do Dice So Nice
@@ -372,7 +373,7 @@ function drawAtlas(info) {
   const k = ATLAS / cfg.canvas; // trabalha no espaço de pixels do Dice So Nice
   ctx.scale(k, k);
   ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#0d5596';
+  ctx.strokeStyle = '#000000'; // contorno preto no atlas; a cor real vem da paleta (scripts/cores.js)
   ctx.lineJoin = 'round';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -552,9 +553,29 @@ window.renderPreview = async (view) => {
   scene.environment = env;
   const sun = new THREE.DirectionalLight('#ffffff', 1.6); sun.position.set(2, 5, 4); scene.add(sun);
   const loader = new GLTFLoader();
-  const load = t => new Promise((res, rej) => loader.load(`/models/${t}.glb?${Date.now()}`, g => { const d = g.scene.children[0]; d.traverse(o => o.isMesh && ajustarMaterial(o.material)); res(d); }, undefined, rej));
+  const load = (t, cor = 'azul') => new Promise((res, rej) => loader.load(`/models/${t}.glb?${Date.now()}`, g => {
+    const d = g.scene.children[0];
+    d.traverse(o => {
+      if (!o.isMesh) return;
+      ajustarMaterial(o.material, CORES[cor]);
+      o.material.onBeforeCompile = sh => ajustarShader(sh, o.material);
+    });
+    res(d);
+  }, undefined, rej));
   const camera = new THREE.PerspectiveCamera(30, 1400 / 900, 1, 5000);
-  if (view === 'set' || view === 'mesa') {
+  if (view === 'cores') {
+    stage.style.background = "url('/mesa.png') center/cover";
+    const cores = Object.keys(CORES);
+    for (const [i, cor] of cores.entries()) {
+      const x = (i - (cores.length - 1) / 2) * 190;
+      for (const [t, y, rot] of [['d20', 150, [0.35, -0.45, 0.1]], ['d12', -40, [0.3, 0.5, -0.1]], ['d6', -210, [0.45, 0.6, 0.15]]]) {
+        const d = await load(t, cor);
+        d.position.set(x, y, 0); d.rotation.set(...rot); d.scale.setScalar(t === 'd6' ? 0.95 : 0.8);
+        scene.add(d);
+      }
+    }
+    camera.position.set(0, -20, 2050);
+  } else if (view === 'set' || view === 'mesa') {
     const layout = [['d20', -330, 130], ['d12', -40, 140], ['d10', 230, 140], ['d100', 450, 130], ['d8', -250, -140], ['d6', 30, -140], ['d4', 290, -150]];
     for (const [t, x, y] of layout) {
       const d = await load(t);

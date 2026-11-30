@@ -1,8 +1,12 @@
 # Dados de Cubo Gelatinoso
 
-Conjunto de dados 3D para o [Dice So Nice!](https://gitlab.com/riccisi/foundryvtt-dice-so-nice) no Foundry VTT, com cara de cubo gelatinoso: gelatina azul translúcida, números brancos e tralha de aventureiro presa lá dentro.
+Conjunto de dados 3D para o [Dice So Nice!](https://gitlab.com/riccisi/foundryvtt-dice-so-nice) no Foundry VTT, com cara de cubo gelatinoso: gelatina translúcida e brilhante, luz colorida lá dentro, purpurina, números brancos e tralha de aventureiro presa no meio.
 
-![Prévia do conjunto](docs/preview-set.png)
+Sete cores claras: azul, rosa, verde, amarelo, lilás, cereja e laranja.
+
+![As sete cores](docs/preview-cores.png)
+
+![Prévia do conjunto azul](docs/preview-mesa.png)
 
 | Dado | O que tem dentro |
 | --- | --- |
@@ -22,7 +26,7 @@ No Foundry, em **Módulos complementares → Instalar módulo**, cole o manifest
 https://raw.githubusercontent.com/pedronaraujo/dados-cubo-gelatinoso/main/module.json
 ```
 
-Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe **Cubo Gelatinoso** em *Configurações do Dice So Nice → Aparência → Sistema*. O Mestre também pode marcar **Usar como dado padrão** nas configurações do módulo.
+Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe a cor em *Configurações do Dice So Nice → Aparência → Sistema* (por exemplo **Cubo Gelatinoso (Rosa)**). O Mestre também pode escolher uma cor em **Dado padrão do mundo**, nas configurações do módulo.
 
 Os dados usam o modelo 3D próprio, então a cor e o material escolhidos no Dice So Nice não mudam a aparência deles.
 
@@ -30,11 +34,12 @@ Os dados usam o modelo 3D próprio, então a cor e o material escolhidos no Dice
 
 Cada `.glb` em `models/` tem três partes:
 
-- **casca**: a mesma geometria do dado padrão do Dice So Nice (por isso o dado cai e lê o resultado igual), com material de transmissão (`KHR_materials_transmission` + `KHR_materials_volume`) azul;
-- **números**: uma película branca opaca colada nas faces, usando o mesmo mapa UV do Dice So Nice;
-- **recheio**: caveira, espada etc., modelados de forma procedural.
+- **casca**: a mesma geometria do dado padrão do Dice So Nice (por isso o dado cai e lê o resultado igual), com transmissão, dispersão e furta-cor;
+- **brilho**: três camadas com a forma do dado, somadas à cor, que enchem o volume de luz;
+- **números**: película branca com contorno, colada nas faces com o mesmo mapa UV do Dice So Nice;
+- **recheio e purpurina**: caveira, espada etc., modelados de forma procedural.
 
-O glTF sozinho faria o recheio sair tão azul quanto a gelatina, porque a transmissão do three.js tinge tudo que está atrás do vidro. Por isso o módulo registra um `DiceSystem` e, em `scripts/materiais.js`, desenha o recheio depois da casca e quase opaco: ele mantém a própria cor com um véu azul por cima. É uma aproximação (não há refração real do recheio), escolhida para os objetos ficarem legíveis.
+Os `.glb` são um só conjunto. Cada cor é um `DiceSystem` próprio que, em `scripts/materiais.js`, troca as cores da casca, do brilho e do contorno dos números (`scripts/cores.js`). O mesmo ajuste desenha o recheio e os números depois da casca: assim o recheio não fica tingido e os números das faces de trás não aparecem espelhados através da gelatina. Se a API de sistemas do Dice So Nice não estiver disponível, só o conjunto azul é registrado.
 
 ## Regerar os modelos
 
