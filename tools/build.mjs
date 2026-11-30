@@ -1,0 +1,71 @@
+// Gera models/*.glb e as prévias em docs/.
+// Uso: node build.mjs <caminho para module/engine do Dice So Nice> [--preview-only]
+// O Dice So Nice (AGPL) não é copiado para cá: a geometria padrão dos dados é lida
+// do código-fonte dele na hora do build, para que o modelo caia exatamente na
+// mesma forma física e na mesma numeração dos dados normais.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const dsnEngine = process.argv[2];
+if (!dsnEngine || !fs.existsSync(path.join(dsnEngine, 'DiceModels.js'))) {
+  console.error('Informe a pasta module/engine do Dice So Nice (com DiceModels.js).');
+  process.exit(1);
+}
+const previewOnly = process.argv.includes('--preview-only');
+
+const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.png': 'image/png' };
+const mounts = [
+  ['/dsn/', dsnEngine],
+  ['/node_modules/', path.join(here, 'node_modules')],
+  ['/models/', path.join(root, 'models')],
+  ['/scripts/', path.join(root, 'scripts')],
+  ['/', here],
+];
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(req.url.split('?')[0]);
+  for (const [prefix, dir] of mounts) {
+    if (!url.startsWith(prefix)) continue;
+    const file = path.join(dir, url.slice(prefix.length));
+    if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) break;
+    res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
+    return fs.createReadStream(file).pipe(res);
+  }
+  res.writeHead(404); res.end();
+});
+await new Promise(r => server.listen(0, r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+page.on('console', m => console.log('[page]', m.text()));
+page.on('pageerror', e => console.error('[page error]', e));
+await page.goto(`${base}/page.html`);
+await page.waitForFunction(() => window.ready === true || window.failed, null, { timeout: 60000 });
+
+if (!previewOnly) {
+  const out = await page.evaluate(() => window.buildAll());
+  for (const [name, b64] of Object.entries(out.files)) {
+    fs.writeFileSync(path.join(root, 'models', name), Buffer.from(b64, 'base64'));
+    console.log('gravado models/' + name, Math.round(b64.length * 0.75 / 1024) + ' KB');
+  }
+  console.log(JSON.stringify(out.stats, null, 1));
+}
+
+// prévia: recarrega os .glb gravados com o GLTFLoader (o mesmo caminho do Dice So Nice)
+fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+for (const view of ['set', 'atlas', 'mesa']) {
+  await page.evaluate(v => window.renderPreview(v), view);
+  await page.waitForTimeout(500);
+  await page.locator('#stage').screenshot({ path: path.join(root, 'docs', `preview-${view}.png`) });
+  console.log('prévia docs/preview-' + view + '.png');
+}
+await browser.close();
+server.close();

@@ -1,0 +1,37 @@
+{
+  "id": "dados-cubo-gelatinoso",
+  "title": "Dados de Cubo Gelatinoso",
+  "description": "Conjunto de dados 3D para o Dice So Nice com cara de cubo gelatinoso: gelatina azul translúcida com caveiras, espadas, ossos, coroas e moedas presas lá dentro. d4, d6, d8, d10, d100, d12 e d20.",
+  "version": "0.1.0",
+  "authors": [
+    {
+      "name": "Kachium"
+    }
+  ],
+  "compatibility": {
+    "minimum": "12",
+    "verified": "14"
+  },
+  "relationships": {
+    "requires": [
+      {
+        "id": "dice-so-nice",
+        "type": "module"
+      }
+    ]
+  },
+  "esmodules": [
+    "scripts/main.js"
+  ],
+  "languages": [
+    {
+      "lang": "pt-BR",
+      "name": "Português (Brasil)",
+      "path": "lang/pt-BR.json"
+    }
+  ],
+  "license": "LICENSE",
+  "url": "https://github.com/pedronaraujo/dados-cubo-gelatinoso",
+  "manifest": "https://raw.githubusercontent.com/pedronaraujo/dados-cubo-gelatinoso/main/module.json",
+  "download": "https://github.com/pedronaraujo/dados-cubo-gelatinoso/archive/refs/heads/main.zip"
+}
