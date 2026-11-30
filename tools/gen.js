@@ -18,13 +18,13 @@ const range = (a, b, s = 1) => { const r = []; for (let i = a; i <= b; i += s) r
 // perLine: quantos quadros (de 256 px) por linha o Dice So Nice põe no atlas de cada forma;
 // canvas: tamanho do atlas dele (potência de 2), que define a escala do mapa UV
 const DICE = {
-  d4: { shape: 'd4', perLine: 3, canvas: 1024, labels: range(1, 4), fill: 0.9 },
-  d6: { shape: 'd6', perLine: 3, canvas: 1024, labels: range(1, 6), fill: 0.9 },
-  d8: { shape: 'd8', perLine: 4, canvas: 1024, labels: range(1, 8), fill: 0.88 },
-  d10: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(1, 9), '0'], fill: 0.88 },
-  d100: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(10, 90, 10), '00'], fill: 0.88 },
-  d12: { shape: 'd12', perLine: 4, canvas: 1024, labels: range(1, 12), fill: 0.9 },
-  d20: { shape: 'd20', perLine: 5, canvas: 2048, labels: range(1, 20), fill: 0.9 },
+  d4: { shape: 'd4', perLine: 3, canvas: 1024, labels: range(1, 4), fill: 0.8 },
+  d6: { shape: 'd6', perLine: 3, canvas: 1024, labels: range(1, 6), fill: 0.8 },
+  d8: { shape: 'd8', perLine: 4, canvas: 1024, labels: range(1, 8), fill: 0.8 },
+  d10: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(1, 9), '0'], fill: 0.8 },
+  d100: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(10, 90, 10), '00'], fill: 0.8 },
+  d12: { shape: 'd12', perLine: 4, canvas: 1024, labels: range(1, 12), fill: 0.8 },
+  d20: { shape: 'd20', perLine: 5, canvas: 2048, labels: range(1, 20), fill: 0.8 },
 };
 
 // ---------- materiais ----------
@@ -40,21 +40,180 @@ const M = {
 };
 
 function jelly(inradius) {
+  // resina/gelatina límpida e brilhante, azul saturado; a "textura" vem dos redemoinhos internos
   return new THREE.MeshPhysicalMaterial({
     name: 'gelatina',
-    color: '#4fb0f4',
+    color: '#55bdff',
     metalness: 0,
-    roughness: 0.06,
+    roughness: 0.05,
     transmission: 1,
-    ior: 1.4,
-    thickness: inradius * 0.5,
-    attenuationColor: new THREE.Color('#1a7fd9'),
-    attenuationDistance: inradius * 2,
+    ior: 1.45,
+    thickness: inradius * 0.8,
+    attenuationColor: new THREE.Color('#1aa0f2'),
+    attenuationDistance: inradius * 1.5,
     clearcoat: 1,
-    clearcoatRoughness: 0.08,
+    clearcoatRoughness: 0.05,
+    // prisma: a luz que atravessa se separa em cores e a superfície ganha um furta-cor suave
+    dispersion: 4,
+    iridescence: 0.55,
+    iridescenceIOR: 1.35,
+    iridescenceThicknessRange: [180, 520],
     // só a face externa: com DoubleSide a luz atravessa duas camadas tingidas e o recheio fica azul demais
     side: THREE.FrontSide,
   });
+}
+
+// ---------- redemoinhos leitosos (as nuvens brancas da resina) ----------
+function hash3(x, y, z) {
+  let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function vnoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const f = t => t * t * (3 - 2 * t);
+  const xf = f(x - xi), yf = f(y - yi), zf = f(z - zi);
+  const l = (a, b, t) => a + (b - a) * t;
+  const c = (i, j, k) => hash3(xi + i, yi + j, zi + k);
+  return l(l(l(c(0, 0, 0), c(1, 0, 0), xf), l(c(0, 1, 0), c(1, 1, 0), xf), yf),
+    l(l(c(0, 0, 1), c(1, 0, 1), xf), l(c(0, 1, 1), c(1, 1, 1), xf), yf), zf);
+}
+function fbm(x, y, z) {
+  let s = 0, a = 0.5;
+  for (let o = 0; o < 5; o++) { s += a * vnoise(x, y, z); x *= 2.03; y *= 2.03; z *= 2.03; a *= 0.5; }
+  return s;
+}
+// textura equiretangular de fumaça branca, com distorção de domínio para formar redemoinhos
+function swirlTexture(seed, density) {
+  const W = 512, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const th = (x / W) * Math.PI * 2, ph = (y / H) * Math.PI;
+    const px = Math.sin(ph) * Math.cos(th), py = Math.cos(ph), pz = Math.sin(ph) * Math.sin(th);
+    const s = seed * 17.3;
+    const qx = fbm(px * 1.6 + s, py * 1.6, pz * 1.6), qy = fbm(px * 1.6, py * 1.6 + s + 5.2, pz * 1.6), qz = fbm(px * 1.6 + 1.7, py * 1.6, pz * 1.6 + s);
+    const n = fbm(px * 2.2 + qx * 3, py * 2.2 + qy * 3, pz * 2.2 + qz * 3);
+    const veins = 1 - Math.abs(Math.sin((n * 9 + qx * 4) * Math.PI)); // filetes finos dentro da nuvem
+    let a = Math.min(1, Math.max(0, (n - (0.62 - density)) / 0.18));
+    a = a * (0.55 + 0.45 * veins);
+    const i = (y * W + x) * 4;
+    const tint = 0.85 + 0.15 * veins;
+    img.data[i] = 235 * tint + 20; img.data[i + 1] = 245 * tint + 10; img.data[i + 2] = 255; img.data[i + 3] = Math.round(a * 235);
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false;
+  return tex;
+}
+function swirlLayer(info, seed, fit, density) {
+  const geo = new THREE.SphereGeometry(1, 48, 24);
+  const p = geo.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    v.multiplyScalar(1 + 0.55 * (fbm(v.x * 1.3 + seed, v.y * 1.3, v.z * 1.3) - 0.5));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.rotateX(seed * 1.3); geo.rotateY(seed * 2.1);
+  // escala para caber dentro da casca
+  let worst = 0;
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); for (const pl of info.planes) worst = Math.max(worst, pl.n.dot(v) / pl.d); }
+  geo.scale(fit / worst, fit / worst, fit / worst);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'redemoinho', color: '#ffffff', map: swirlTexture(seed, density), transparent: true, depthWrite: false,
+    side: THREE.DoubleSide, roughness: 1, emissive: new THREE.Color('#9fd4ff'), emissiveIntensity: 0.35,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.name = 'redemoinho_' + seed;
+  m.userData.castShadow = false;
+  return m;
+}
+
+// brilho interno: uma névoa clara somada à cor (o ajuste de material troca para mistura aditiva),
+// como luz rebatendo dentro da resina
+function glowLayer(info, seed, fit = 0.7, density = 0.2) {
+  // usa a própria forma do dado (encolhida) para o brilho chegar até as pontas e arestas
+  const src = info.flat.attributes.position;
+  const P = [], U = [];
+  const v = new THREE.Vector3();
+  for (let t = 0; t < src.count; t += 3) {
+    const uv = [];
+    for (let k = 0; k < 3; k++) {
+      v.fromBufferAttribute(src, t + k).multiplyScalar(fit);
+      P.push(v.x, v.y, v.z);
+      const d = v.clone().normalize();
+      uv.push([0.5 + Math.atan2(d.z, d.x) / (2 * Math.PI), Math.acos(THREE.MathUtils.clamp(d.y, -1, 1)) / Math.PI]);
+    }
+    // costura da textura: não deixa um triângulo dar a volta inteira no u
+    const us = uv.map(a => a[0]);
+    if (Math.max(...us) - Math.min(...us) > 0.5) uv.forEach(a => { if (a[0] < 0.5) a[0] += 1; });
+    uv.forEach(a => U.push(a[0], a[1]));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  geo.computeVertexNormals();
+  const map = swirlTexture(seed, density);
+  map.wrapS = THREE.RepeatWrapping;
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'brilho', color: '#2f9dff', map, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    roughness: 1, emissive: new THREE.Color('#3fb2ff'), emissiveIntensity: 0.35,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.name = 'brilho_' + seed;
+  m.userData.castShadow = false;
+  return m;
+}
+
+// purpurina: centenas de lascas minúsculas que piscam quando pegam luz
+function glitter(info, seed) {
+  let r = seed * 7919 + 13;
+  const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  const flake = new THREE.TetrahedronGeometry(1, 0);
+  const geos = [];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  const R = info.inradius;
+  for (let i = 0; i < 380; i++) {
+    // ponto aleatório dentro da casca (rejeita o que sai pelos planos)
+    let ok = false;
+    for (let t = 0; t < 20 && !ok; t++) {
+      p.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).multiplyScalar(R * 1.4);
+      ok = info.planes.every(pl => pl.n.dot(p) < pl.d * 0.9);
+    }
+    if (!ok) continue;
+    e.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3); q.setFromEuler(e);
+    const s = R * (0.008 + rnd() * 0.012);
+    sc.set(s, s * 0.25, s);
+    geos.push(flake.clone().applyMatrix4(m4.compose(p, q, sc)));
+  }
+  const mat = new THREE.MeshStandardMaterial({ name: 'purpurina', color: '#ffe9a8', metalness: 1, roughness: 0.1, emissive: new THREE.Color('#ffe39a'), emissiveIntensity: 0.7 });
+  const mesh = new THREE.Mesh(mergeGeometries(geos.map(g => g.toNonIndexed())), mat);
+  mesh.name = 'purpurina';
+  mesh.userData.castShadow = false;
+  return mesh;
+}
+
+// normais meio suavizadas: as faces continuam planas, mas a luz escorre pelas arestas como numa gelatina
+function softenNormals(geo, amount) {
+  const pos = geo.attributes.position, nor = geo.attributes.normal;
+  const key = i => `${pos.getX(i).toFixed(2)},${pos.getY(i).toFixed(2)},${pos.getZ(i).toFixed(2)}`;
+  const acc = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i);
+    const v = acc.get(k) || new THREE.Vector3();
+    v.x += nor.getX(i); v.y += nor.getY(i); v.z += nor.getZ(i);
+    acc.set(k, v);
+  }
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const sm = acc.get(key(i)).clone().normalize();
+    n.fromBufferAttribute(nor, i).lerp(sm, amount).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+  }
+  nor.needsUpdate = true;
+  return geo;
 }
 
 // ---------- peças internas (unidade ~1) ----------
@@ -161,6 +320,19 @@ const CONTENTS = {
     place(coin(), [-0.4, -0.3, -0.15], [1.2, 0, 0.3]), place(cloud(6, 0.22), [-0.35, 0.3, -0.3]), place(cloud(7, 0.18), [0.35, -0.4, 0.15])],
 };
 
+// névoa leitosa espalhada (como as nuvens brancas da resina da referência)
+function wisps(seed, n = 7) {
+  let r = seed * 9301 + 49297;
+  const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2, b = Math.acos(2 * rnd() - 1), d = 0.35 + rnd() * 0.25;
+    out.push(place(cloud(seed * 10 + i, 0.15 + rnd() * 0.14),
+      [Math.sin(b) * Math.cos(a) * d, Math.cos(b) * d * 0.8, Math.sin(b) * Math.sin(a) * d], [rnd() * 3, rnd() * 3, rnd() * 3]));
+  }
+  return out;
+}
+
 // ---------- geometria do Dice So Nice ----------
 function analyse(type) {
   const cfg = DICE[type];
@@ -200,6 +372,8 @@ function drawAtlas(info) {
   const k = ATLAS / cfg.canvas; // trabalha no espaço de pixels do Dice So Nice
   ctx.scale(k, k);
   ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#0d5596';
+  ctx.lineJoin = 'round';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const ts = TILE;
@@ -216,7 +390,9 @@ function drawAtlas(info) {
       let wShift = 1, hShift = 1;
       for (let k = 0; k < 3; k++) {
         if (k === 0) hShift = 1.13; else if (k === 1) { hShift = 0.87; wShift = 1.13; } else wShift = 0.87;
-        ctx.fillText(String(triplet[k]), ts / 2 * wShift + tx, (ts / 2 - ts * 0.3) * hShift + ty);
+        const px = ts / 2 * wShift + tx, py = (ts / 2 - ts * 0.3) * hShift + ty;
+        ctx.lineWidth = fs * 0.22; ctx.strokeText(String(triplet[k]), px, py);
+        ctx.fillText(String(triplet[k]), px, py);
         ctx.translate(ts / 2 + tx, ts / 2 + ty); ctx.rotate(Math.PI * 2 / 3); ctx.translate(-ts / 2 - tx, -ts / 2 - ty);
       }
       ctx.restore();
@@ -240,10 +416,13 @@ function drawAtlas(info) {
     if (w > maxW) { fs *= maxW / w; ctx.font = FONT.replace('{px}', fs); }
     // d10 em pipa: o centro visual fica um pouco acima do centroide
     if (cfg.shape === 'd10') cy -= side * 0.04;
+    // contorno azul-escuro: o número continua legível mesmo com a caveira branca por trás
+    ctx.lineWidth = fs * 0.17;
+    ctx.strokeText(label, cx, cy + fs * 0.04);
     ctx.fillText(label, cx, cy + fs * 0.04);
     if (label === '6' || label === '9') {
       const lw = ctx.measureText(label).width;
-      ctx.beginPath(); ctx.arc(cx + lw / 2 + fs * 0.1, cy + fs * 0.32, fs * 0.07, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + lw / 2 + fs * 0.12, cy + fs * 0.32, fs * 0.07, 0, Math.PI * 2); ctx.lineWidth = fs * 0.12; ctx.stroke(); ctx.fill();
     }
   });
   return canvas;
@@ -282,7 +461,7 @@ function numbersMesh(info, canvas) {
 // junta as peças internas por material (menos draw calls) e encaixa dentro da casca
 function interior(type, info) {
   const g = new THREE.Group();
-  CONTENTS[type]().forEach(o => g.add(o));
+  [...CONTENTS[type](), ...wisps(Object.keys(DICE).indexOf(type) + 1, 3)].forEach(o => g.add(o));
   g.updateMatrixWorld(true);
   const byMat = new Map();
   g.traverse(o => {
@@ -324,11 +503,17 @@ function buildDie(type) {
   const info = analyse(type);
   const root = new THREE.Group();
   root.name = 'cubo_gelatinoso_' + type;
-  const shell = new THREE.Mesh(info.geo, jelly(info.inradius));
+  const shell = new THREE.Mesh(softenNormals(info.flat.clone(), 0.15), jelly(info.inradius));
   shell.name = 'casca';
   root.add(shell);
   root.add(numbersMesh(info, drawAtlas(info)));
   root.add(interior(type, info));
+  const sd = Object.keys(DICE).indexOf(type) + 1;
+  // brilho azul em camadas, da borda até o centro, ocupando todo o volume
+  root.add(glowLayer(info, sd + 60, 0.96, 0.2));
+  root.add(glowLayer(info, sd + 80, 0.78, 0.14));
+  root.add(glowLayer(info, sd + 100, 0.55, 0.08));
+  root.add(glitter(info, sd));
   root.userData.glow = 'casca';
   let tris = 0;
   root.traverse(o => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
