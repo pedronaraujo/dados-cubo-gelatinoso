@@ -2,7 +2,10 @@
 
 Conjunto de dados 3D para o [Dice So Nice!](https://gitlab.com/riccisi/foundryvtt-dice-so-nice) no Foundry VTT, com cara de cubo gelatinoso: gelatina translúcida e brilhante, luz colorida lá dentro, purpurina, números brancos e tralha de aventureiro presa no meio.
 
-Sete cores claras: azul, rosa, verde, amarelo, lilás, cereja e laranja.
+Sete cores claras: azul, rosa, verde, amarelo, lilás, cereja e laranja. Cada cor vem em duas versões:
+
+- **Cubo Gelatinoso**: o dado parado, com brilho contínuo;
+- **Cubo Gelatinoso Animado**: o interior se move como líquido. Os objetos flutuam devagar e o brilho vira centenas de partículas de luz que derivam em correntes. O ciclo tem 8 segundos e se repete sem emenda ([vídeo](docs/preview-animacao.mp4)).
 
 ![As sete cores](docs/preview-cores.png)
 
@@ -26,7 +29,7 @@ No Foundry, em **Módulos complementares → Instalar módulo**, cole o manifest
 https://raw.githubusercontent.com/pedronaraujo/dados-cubo-gelatinoso/main/module.json
 ```
 
-Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe a cor em *Configurações do Dice So Nice → Aparência → Sistema* (por exemplo **Cubo Gelatinoso (Rosa)**). O Mestre também pode escolher uma cor em **Dado padrão do mundo**, nas configurações do módulo.
+Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe a cor em *Configurações do Dice So Nice → Aparência → Sistema* (por exemplo **Cubo Gelatinoso (Rosa)** ou **Cubo Gelatinoso Animado (Rosa)**). O Mestre também pode escolher uma cor (parada ou animada) em **Dado padrão do mundo**, nas configurações do módulo.
 
 Os dados usam o modelo 3D próprio, então a cor e o material escolhidos no Dice So Nice não mudam a aparência deles.
 
@@ -41,6 +44,10 @@ Cada `.glb` em `models/` tem três partes:
 
 Os `.glb` são um só conjunto. Cada cor é um `DiceSystem` próprio que, em `scripts/materiais.js`, troca as cores da casca, do brilho e do contorno dos números (`scripts/cores.js`). O mesmo ajuste desenha o recheio e os números depois da casca: assim o recheio não fica tingido e os números das faces de trás não aparecem espelhados através da gelatina. Se a API de sistemas do Dice So Nice não estiver disponível, só o conjunto azul é registrado.
 
+### Versão animada
+
+Os `.glb` de `models/animado/` trazem uma animação (`liquido`) que o Dice So Nice toca em loop. Só o interior se mexe: cada objeto, a purpurina e os grupos de partículas de luz. A casca e os números ficam parados, então a física e a leitura do resultado são as mesmas. O movimento é calculado para nada atravessar a casca em nenhum quadro.
+
 ## Regerar os modelos
 
 ```
@@ -49,7 +56,7 @@ npm install
 node build.mjs <caminho para foundryvtt-dice-so-nice/module/engine>
 ```
 
-O script abre um Chromium headless (Playwright), lê a geometria padrão do código-fonte do Dice So Nice, gera os `.glb` em `models/` e as prévias em `docs/`.
+O script abre um Chromium headless (Playwright), lê a geometria padrão do código-fonte do Dice So Nice e gera os `.glb` animados em `models/animado/` e as prévias em `docs/` (com `--video`, grava `docs/preview-animacao.mp4` no lugar das imagens). Os `.glb` parados de `models/` vieram da versão anterior do script (commit `67dee95`).
 
 ## Créditos e licença
 

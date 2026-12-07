@@ -31,9 +31,13 @@ export function ajustarMaterial(material, paleta = null) {
       }
       break;
     case 'brilho':
+    case 'brilho_particula':
       material.transparent = true;
       material.blending = ADDITIVE_BLENDING;
       material.depthWrite = false;
+      // dados animados: brilho em partículas, 10% mais fraco
+      // (na mistura aditiva a opacidade escala a luz somada)
+      if (material.name === 'brilho_particula') material.opacity = 0.9;
       if (paleta) {
         material.color.set(paleta.brilho);
         material.emissive.set(paleta.brilhoEmissivo);
@@ -45,12 +49,28 @@ export function ajustarMaterial(material, paleta = null) {
         material.opacity = 0.88;
       }
   }
+  // cada variação de shader precisa da própria chave, senão o three.js reaproveita
+  // o programa de outro material (ex.: o contorno de outra cor)
+  if (material.name === 'brilho_particula' || (material.name === 'numeros' && paleta)) {
+    const chave = `cubogel-${material.name}-${paleta?.contorno ?? ''}`;
+    material.customProgramCacheKey = () => chave;
+  }
   material.needsUpdate = true;
   return material;
 }
 
 // Pinta o contorno dos números (chamado antes de compilar o shader do material).
 export function ajustarShader(shader, material) {
+  if (material?.name === 'brilho_particula') {
+    // partícula suave: a luz some na borda da bolinha (quanto mais de lado, mais fraca)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `#include <dithering_fragment>
+      float cuboGelBorda = abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
+      gl_FragColor.rgb *= cuboGelBorda * cuboGelBorda;`
+    );
+    return;
+  }
   const contorno = material?.userData?.contorno;
   if (material?.name !== 'numeros' || !contorno) return;
   shader.uniforms.cuboGelContorno = { value: contorno };

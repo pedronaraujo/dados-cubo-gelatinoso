@@ -1,8 +1,8 @@
 {
   "id": "dados-cubo-gelatinoso",
   "title": "Dados de Cubo Gelatinoso",
-  "description": "Conjunto de dados 3D para o Dice So Nice com cara de cubo gelatinoso: gelatina azul translúcida com caveiras, espadas, ossos, coroas e moedas presas lá dentro. d4, d6, d8, d10, d100, d12 e d20.",
-  "version": "0.1.0",
+  "description": "Conjunto de dados 3D para o Dice So Nice com cara de cubo gelatinoso: gelatina azul translúcida com caveiras, espadas, ossos, coroas e moedas presas lá dentro. d4, d6, d8, d10, d100, d12 e d20. Cada cor tem também uma versão animada, com o interior se mexendo como líquido.",
+  "version": "0.2.0",
   "authors": [
     {
       "name": "Kachium"
