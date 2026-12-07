@@ -1,6 +1,6 @@
-// Gera models/animado/*.glb (versão animada) e as prévias em docs/.
-// Os models/*.glb estáticos foram gerados pela versão anterior deste script (commit 67dee95).
-// Uso: node build.mjs <caminho para module/engine do Dice So Nice> [--preview-only]
+// Gera os .glb dos dados (animados ou parados) e as prévias em docs/
+// Uso: node build.mjs <caminho para module/engine do Dice So Nice> [--estatico] [--preview-only] [--video]
+// Sem --estatico gera models/animado/*.glb; com --estatico gera models/*.glb (o mesmo dado, parado).
 // O Dice So Nice (AGPL) não é copiado para cá: a geometria padrão dos dados é lida
 // do código-fonte dele na hora do build, para que o modelo caia exatamente na
 // mesma forma física e na mesma numeração dos dados normais.
@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -21,6 +22,9 @@ if (!dsnEngine || !fs.existsSync(path.join(dsnEngine, 'DiceModels.js'))) {
   process.exit(1);
 }
 const previewOnly = process.argv.includes('--preview-only');
+// --estatico: gera models/*.glb (dados parados) em vez de models/animado/*.glb
+const estatico = process.argv.includes('--estatico');
+const pasta = estatico ? '' : 'animado/';
 
 const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.png': 'image/png' };
 const mounts = [
@@ -50,13 +54,18 @@ page.on('console', m => console.log('[page]', m.text()));
 page.on('pageerror', e => console.error('[page error]', e));
 await page.goto(`${base}/page.html`);
 await page.waitForFunction(() => window.ready === true || window.failed, null, { timeout: 60000 });
+await page.evaluate(p => { window.pasta = p; }, pasta);
 
 if (!previewOnly) {
-  const out = await page.evaluate(() => window.buildAll());
+  const out = await page.evaluate(a => window.buildAll(a), !estatico);
   for (const [name, b64] of Object.entries(out.files)) {
-    fs.mkdirSync(path.join(root, 'models', 'animado'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'models', 'animado', name), Buffer.from(b64, 'base64'));
-    console.log('gravado models/animado/' + name, Math.round(b64.length * 0.75 / 1024) + ' KB');
+    fs.mkdirSync(path.join(root, 'models', pasta), { recursive: true });
+    fs.writeFileSync(path.join(root, 'models', pasta, name), Buffer.from(b64, 'base64'));
+    // compacta os vértices (KHR_mesh_quantization, lido direto pelo GLTFLoader do three.js)
+    const arq = path.join(root, 'models', pasta, name);
+    execFileSync(path.join(here, 'node_modules', '.bin', 'gltf-transform'),
+      ['quantize', arq, arq, '--quantize-position', '14', '--quantize-normal', '8'], { stdio: 'ignore' });
+    console.log(`gravado models/${pasta}${name}`, Math.round(fs.statSync(arq).size / 1024) + ' KB');
   }
   console.log(JSON.stringify(out.stats, null, 1));
 }
@@ -77,7 +86,6 @@ if (process.argv.includes('--video')) {
     await page.evaluate(t => window.renderPreview('animacao', t), i / fps);
     await page.locator('#stage').screenshot({ path: path.join(dir, `q${String(i).padStart(4, '0')}.png`) });
   }
-  const { execFileSync } = await import('node:child_process');
   const mp4 = path.join(root, 'docs', 'preview-animacao.mp4');
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(dir, 'q%04d.png'),
     '-vf', 'scale=1050:-2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', mp4]);

@@ -51,7 +51,7 @@ function jelly(inradius) {
     ior: 1.45,
     thickness: inradius * 0.8,
     attenuationColor: new THREE.Color('#1aa0f2'),
-    attenuationDistance: inradius * 1.5,
+    attenuationDistance: inradius * 0.85, // cor mais funda, como resina tingida
     clearcoat: 1,
     clearcoatRoughness: 0.05,
     // prisma: a luz que atravessa se separa em cores e a superfície ganha um furta-cor suave
@@ -169,14 +169,14 @@ function glowLayer(info, seed, fit = 0.7, density = 0.2) {
 }
 
 // purpurina: centenas de lascas minúsculas que piscam quando pegam luz
-function glitter(info, seed) {
+function glitter(info, seed, { count = 380, min = 0.008, var: vary = 0.012, mat = null, name = 'purpurina' } = {}) {
   let r = seed * 7919 + 13;
   const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
   const flake = new THREE.TetrahedronGeometry(1, 0);
   const geos = [];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
   const R = info.inradius;
-  for (let i = 0; i < 380; i++) {
+  for (let i = 0; i < count; i++) {
     // ponto aleatório dentro da casca (rejeita o que sai pelos planos)
     let ok = false;
     for (let t = 0; t < 20 && !ok; t++) {
@@ -185,13 +185,13 @@ function glitter(info, seed) {
     }
     if (!ok) continue;
     e.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3); q.setFromEuler(e);
-    const s = R * (0.008 + rnd() * 0.012);
+    const s = R * (min + rnd() * vary);
     sc.set(s, s * 0.25, s);
     geos.push(flake.clone().applyMatrix4(m4.compose(p, q, sc)));
   }
-  const mat = new THREE.MeshStandardMaterial({ name: 'purpurina', color: '#ffe9a8', metalness: 1, roughness: 0.1, emissive: new THREE.Color('#ffe39a'), emissiveIntensity: 0.7 });
+  mat ??= new THREE.MeshStandardMaterial({ name: 'purpurina', color: '#ffe9a8', metalness: 1, roughness: 0.1, emissive: new THREE.Color('#ffe39a'), emissiveIntensity: 0.7 });
   const mesh = new THREE.Mesh(mergeGeometries(geos.map(g => g.toNonIndexed())), mat);
-  mesh.name = 'purpurina';
+  mesh.name = name;
   mesh.userData.castShadow = false;
   return mesh;
 }
@@ -571,10 +571,12 @@ function glowParticles(info, seed) {
     name: 'brilho_particula', color: '#2f9dff', emissive: new THREE.Color('#3fb2ff'), emissiveIntensity: 0.4,
     roughness: 1, transparent: true, depthWrite: false,
   });
-  const ball = new THREE.IcosahedronGeometry(1, 1);
-  ball.deleteAttribute('uv');
+  const grao = new THREE.IcosahedronGeometry(1, 0); // grãos pequenos: 20 faces bastam
+  grao.deleteAttribute('uv');
+  const bola = new THREE.IcosahedronGeometry(1, 1); // partículas grandes, mais redondas
+  bola.deleteAttribute('uv');
   // 12 correntes no miolo (giram mais) + 10 rente às paredes (balançam pouco, para caber nas bordas)
-  const GRUPOS = 22, POR_GRUPO = 34;
+  const GRUPOS = 22, POR_GRUPO = 80;
   const nodes = [], tracks = [];
   const v = new THREE.Vector3(), m4 = new THREE.Matrix4();
   // distância máxima do centro, numa direção, em que uma partícula de raio r ainda cabe
@@ -589,7 +591,10 @@ function glowParticles(info, seed) {
     let tries = 0;
     while (geos.length < POR_GRUPO && tries++ < POR_GRUPO * 40) {
       // tamanhos variados: muitas pequenas, algumas maiores
-      const r = R * (0.03 + Math.pow(rnd(), 2.4) * 0.09);
+      // mistura de tamanhos: muito grão fino (glitter), partículas médias e algumas grandes e suaves
+      const sorteio = rnd();
+      const r = R * (sorteio < 0.68 ? 0.007 + rnd() * 0.012 : sorteio < 0.94 ? 0.02 + rnd() * 0.02 : 0.045 + rnd() * 0.035);
+      const ball = r > R * 0.03 ? bola : grao;
       let c;
       if (borda) {
         const d = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize();
@@ -624,12 +629,26 @@ function buildDie(type) {
   // brilho em partículas: bolinhas de luz suaves espalhadas por todo o volume,
   // em grupos que giram e derivam devagar em volta do centro, como correntes num líquido
   const luz = glowParticles(info, sd);
-  const brilho = glitter(info, sd);
-  root.add(...luz.nodes, brilho);
+  // pouca purpurina dourada + muita mica furta-cor fininha (o cintilar da resina)
+  const brilho = glitter(info, sd, { count: 160 });
+  const mica = glitter(info, sd + 7, {
+    count: 900, min: 0.004, var: 0.007, name: 'mica',
+    mat: new THREE.MeshPhysicalMaterial({ name: 'mica', color: '#ffffff', metalness: 1, roughness: 0.18,
+      iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessRange: [250, 750] }),
+  });
+  // reflexo interno: uma segunda casca, um pouco menor e virada para dentro, espelhada.
+  // Imita a luz que bate nas facetas por dentro e volta (os "raios" claros da resina).
+  const reflexo = new THREE.Mesh(info.flat.clone().scale(0.95, 0.95, 0.95), new THREE.MeshStandardMaterial({
+    name: 'reflexo', color: '#ffffff', metalness: 1, roughness: 0.04, side: THREE.BackSide, transparent: true, opacity: 0.35, depthWrite: false,
+  }));
+  reflexo.name = 'reflexo';
+  reflexo.userData.castShadow = false;
+  root.add(...luz.nodes, brilho, mica, reflexo);
   const tracks = [
     ...dentro.tracks,
     ...luz.tracks,
     ...tracksFor(brilho.name, drift(sd * 13 + 4, brilho, { pos: info.inradius * 0.03, rot: 0.12 })),
+    ...tracksFor(mica.name, drift(sd * 13 + 5, mica, { pos: info.inradius * 0.03, rot: 0.15 })),
   ];
   root.animations = [new THREE.AnimationClip('liquido', LOOP, tracks)];
   root.userData.glow = 'casca';
@@ -640,13 +659,21 @@ function buildDie(type) {
 
 const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 
-window.buildAll = async () => {
+// animado = false: mesmo dado, congelado num instante do ciclo, sem animação
+window.buildAll = async (animado = true) => {
   await document.fonts.load(FONT.replace('{px}', 40));
   const exporter = new GLTFExporter();
   const files = {}, stats = {};
   for (const type of Object.keys(DICE)) {
     const { root, tris, inradius, clip } = buildDie(type);
-    const buf = await exporter.parseAsync(root, { binary: true, maxTextureSize: ATLAS, animations: [clip] });
+    if (!animado) {
+      const mx = new THREE.AnimationMixer(root);
+      mx.clipAction(clip).play();
+      mx.setTime(1.3);
+      mx.stopAllAction(); // stop não desfaz a pose aplicada
+      root.animations = [];
+    }
+    const buf = await exporter.parseAsync(root, { binary: true, maxTextureSize: ATLAS, animations: animado ? [clip] : [] });
     files[type + '.glb'] = b64(buf);
     stats[type] = { triangulos: Math.round(tris), raioInscrito: +inradius.toFixed(1) };
   }
@@ -678,7 +705,7 @@ window.renderPreview = async (view, t = 0) => {
   scene.environment = env;
   const sun = new THREE.DirectionalLight('#ffffff', 1.6); sun.position.set(2, 5, 4); scene.add(sun);
   const loader = new GLTFLoader();
-  const load = (t, cor = 'azul') => new Promise((res, rej) => loader.load(`/models/animado/${t}.glb?${Date.now()}`, g => {
+  const load = (t, cor = 'azul') => new Promise((res, rej) => loader.load(`/models/${window.pasta ?? 'animado/'}${t}.glb?${Date.now()}`, g => {
     const d = g.scene.children[0];
     d.traverse(o => {
       if (!o.isMesh) return;
@@ -712,8 +739,8 @@ window.renderPreview = async (view, t = 0) => {
     camera.position.set(0, 0, 1550);
   } else if (view === 'animacao') {
     stage.style.background = "url('/mesa.png') center/cover";
-    const a = await load('d20'); a.position.set(-150, 0, 0); a.rotation.set(0.5, -0.6, 0.2); a.scale.setScalar(1.45);
-    const b = await load('d12', 'rosa'); b.position.set(175, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.45);
+    const a = await load('d20', 'verde'); a.position.set(-150, 0, 0); a.rotation.set(0.5, -0.6, 0.2); a.scale.setScalar(1.45);
+    const b = await load('d12', 'azul'); b.position.set(175, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.45);
     scene.add(a, b);
     camera.position.set(0, 0, 900);
   } else {

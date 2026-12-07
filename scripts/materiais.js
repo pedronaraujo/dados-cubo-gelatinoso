@@ -10,7 +10,7 @@
 // THREE.AdditiveBlending (o Dice So Nice embute o three.js e não o exporta)
 const ADDITIVE_BLENDING = 2;
 
-const RECHEIO = new Set(['osso', 'sombra', 'aco', 'madeira', 'bronze', 'ouro', 'rubi', 'purpurina']);
+const RECHEIO = new Set(['osso', 'sombra', 'aco', 'madeira', 'bronze', 'ouro', 'rubi', 'purpurina', 'mica']);
 
 export function ajustarMaterial(material, paleta = null) {
   if (!material) return material;
@@ -21,6 +21,13 @@ export function ajustarMaterial(material, paleta = null) {
         material.color.set(paleta.casca);
         material.attenuationColor.set(paleta.atenuacao);
       }
+      break;
+    case 'reflexo':
+      // facetas espelhadas por dentro, tingidas da cor do dado e somadas à luz
+      material.transparent = true;
+      material.blending = ADDITIVE_BLENDING;
+      material.depthWrite = false;
+      if (paleta) material.color.set(paleta.casca);
       break;
     case 'numeros':
       // fora da passada de transmissão: os números de trás não aparecem espelhados
@@ -37,7 +44,7 @@ export function ajustarMaterial(material, paleta = null) {
       material.depthWrite = false;
       // dados animados: brilho em partículas, 10% mais fraco
       // (na mistura aditiva a opacidade escala a luz somada)
-      if (material.name === 'brilho_particula') material.opacity = 0.9;
+      if (material.name === 'brilho_particula') material.opacity = 0.7;
       if (paleta) {
         material.color.set(paleta.brilho);
         material.emissive.set(paleta.brilhoEmissivo);
