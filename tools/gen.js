@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DICE_MODELS } from '/dsn/DiceModels.js';
 import { ajustarMaterial, ajustarShader } from '/scripts/materiais.js';
 import { CORES } from '/scripts/cores.js';
@@ -51,7 +51,7 @@ function jelly(inradius) {
     ior: 1.45,
     thickness: inradius * 0.8,
     attenuationColor: new THREE.Color('#1aa0f2'),
-    attenuationDistance: inradius * 1.5,
+    attenuationDistance: inradius * 0.85, // cor mais funda, como resina tingida
     clearcoat: 1,
     clearcoatRoughness: 0.05,
     // prisma: a luz que atravessa se separa em cores e a superfície ganha um furta-cor suave
@@ -169,29 +169,29 @@ function glowLayer(info, seed, fit = 0.7, density = 0.2) {
 }
 
 // purpurina: centenas de lascas minúsculas que piscam quando pegam luz
-function glitter(info, seed) {
+function glitter(info, seed, { count = 380, min = 0.008, var: vary = 0.012, mat = null, name = 'purpurina' } = {}) {
   let r = seed * 7919 + 13;
   const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
   const flake = new THREE.TetrahedronGeometry(1, 0);
   const geos = [];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
   const R = info.inradius;
-  for (let i = 0; i < 380; i++) {
+  for (let i = 0; i < count; i++) {
     // ponto aleatório dentro da casca (rejeita o que sai pelos planos)
     let ok = false;
     for (let t = 0; t < 20 && !ok; t++) {
       p.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).multiplyScalar(R * 1.4);
-      ok = info.planes.every(pl => pl.n.dot(p) < pl.d * 0.9);
+      ok = info.planes.every(pl => pl.n.dot(p) < pl.d * 0.82); // folga para o balanço da animação
     }
     if (!ok) continue;
     e.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3); q.setFromEuler(e);
-    const s = R * (0.008 + rnd() * 0.012);
+    const s = R * (min + rnd() * vary);
     sc.set(s, s * 0.25, s);
     geos.push(flake.clone().applyMatrix4(m4.compose(p, q, sc)));
   }
-  const mat = new THREE.MeshStandardMaterial({ name: 'purpurina', color: '#ffe9a8', metalness: 1, roughness: 0.1, emissive: new THREE.Color('#ffe39a'), emissiveIntensity: 0.7 });
+  mat ??= new THREE.MeshStandardMaterial({ name: 'purpurina', color: '#ffe9a8', metalness: 1, roughness: 0.1, emissive: new THREE.Color('#ffe39a'), emissiveIntensity: 0.7 });
   const mesh = new THREE.Mesh(mergeGeometries(geos.map(g => g.toNonIndexed())), mat);
-  mesh.name = 'purpurina';
+  mesh.name = name;
   mesh.userData.castShadow = false;
   return mesh;
 }
@@ -460,44 +460,159 @@ function numbersMesh(info, canvas) {
 }
 
 // junta as peças internas por material (menos draw calls) e encaixa dentro da casca
-function interior(type, info) {
-  const g = new THREE.Group();
-  [...CONTENTS[type](), ...wisps(Object.keys(DICE).indexOf(type) + 1, 3)].forEach(o => g.add(o));
-  g.updateMatrixWorld(true);
-  const byMat = new Map();
-  g.traverse(o => {
-    if (!o.isMesh) return;
-    const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
-    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
-    if (!byMat.has(o.material)) byMat.set(o.material, []);
-    byMat.get(o.material).push(geo);
-  });
-  const merged = [...byMat].map(([mat, geos]) => new THREE.Mesh(mergeGeometries(geos), mat));
-  // centraliza
-  const box = new THREE.Box3();
-  merged.forEach(m => box.expandByObject(m));
-  const center = box.getCenter(new THREE.Vector3());
-  merged.forEach(m => m.geometry.translate(-center.x, -center.y, -center.z));
-  // maior escala em que todos os vértices ficam dentro da casca (com folga)
-  let worst = 0;
-  const v = new THREE.Vector3();
-  for (const m of merged) {
-    const p = m.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i);
-      for (const pl of info.planes) worst = Math.max(worst, pl.n.dot(v) / pl.d);
-    }
+// ---------- movimento "líquido" ----------
+// Tudo o que está dentro do dado flutua devagar, como suspenso num líquido.
+// O ciclo dura LOOP segundos e usa só frequências inteiras, então emenda sem pulo.
+// O Dice So Nice toca em loop a primeira animação do .glb.
+const LOOP = 8;
+const FRAMES = 48;
+const TIMES = Array.from({ length: FRAMES + 1 }, (_, i) => (i / FRAMES) * LOOP);
+
+function seeded(seed) {
+  let r = (seed * 7919 + 101) % 233280;
+  return () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+}
+
+// curva suave e periódica: soma de duas senoides com frequências inteiras (1 e 2 ciclos por LOOP)
+function wave(rnd) {
+  const p1 = rnd() * Math.PI * 2, p2 = rnd() * Math.PI * 2, w2 = 0.25 + rnd() * 0.25;
+  return t => (Math.sin(2 * Math.PI * t / LOOP + p1) + w2 * Math.sin(4 * Math.PI * t / LOOP + p2)) / (1 + w2);
+}
+
+// cria uma função de pose: deriva de posição + balanço de rotação em torno da pose de base
+function drift(seed, base, { pos = 0, rot = 0, pulse = 0 } = {}) {
+  const rnd = seeded(seed);
+  const px = wave(rnd), py = wave(rnd), pz = wave(rnd);
+  const rx = wave(rnd), ry = wave(rnd), rz = wave(rnd), sc = wave(rnd);
+  const q0 = base.quaternion.clone(), p0 = base.position.clone(), s0 = base.scale.clone();
+  const e = new THREE.Euler(), dq = new THREE.Quaternion();
+  return t => {
+    const position = p0.clone().add(new THREE.Vector3(px(t), py(t) * 1.3, pz(t)).multiplyScalar(pos));
+    e.set(rx(t) * rot, ry(t) * rot * 1.4, rz(t) * rot);
+    const quaternion = q0.clone().multiply(dq.setFromEuler(e));
+    const scale = s0.clone().multiplyScalar(1 + sc(t) * pulse);
+    return { position, quaternion, scale };
+  };
+}
+
+function tracksFor(name, pose, withScale = false) {
+  const P = [], Q = [], S = [];
+  for (const t of TIMES) {
+    const { position, quaternion, scale } = pose(t);
+    P.push(...position.toArray()); Q.push(...quaternion.toArray()); S.push(...scale.toArray());
   }
-  const s = info.cfg.fill / worst;
+  // último quadro = primeiro (fecha o loop exatamente)
+  P.splice(-3, 3, ...P.slice(0, 3)); Q.splice(-4, 4, ...Q.slice(0, 4)); S.splice(-3, 3, ...S.slice(0, 3));
+  const tr = [new THREE.VectorKeyframeTrack(`${name}.position`, TIMES, P), new THREE.QuaternionKeyframeTrack(`${name}.quaternion`, TIMES, Q)];
+  if (withScale) tr.push(new THREE.VectorKeyframeTrack(`${name}.scale`, TIMES, S));
+  return tr;
+}
+
+// cada objeto vira um grupo próprio (malhas juntas por material), com o pivô no centro dele
+function interior(type, info) {
+  const seed = Object.keys(DICE).indexOf(type) + 1;
+  const objs = [...CONTENTS[type](), ...wisps(seed, 3)];
+  const pieces = objs.map((o, i) => {
+    o.updateMatrixWorld(true);
+    const byMat = new Map();
+    o.traverse(c => {
+      if (!c.isMesh) return;
+      const geo = (c.geometry.index ? c.geometry.toNonIndexed() : c.geometry.clone()).applyMatrix4(c.matrixWorld);
+      for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+      if (!byMat.has(c.material)) byMat.set(c.material, []);
+      byMat.get(c.material).push(geo);
+    });
+    const meshes = [...byMat].map(([mat, geos]) => new THREE.Mesh(mergeGeometries(geos), mat));
+    const box = new THREE.Box3(); meshes.forEach(m => box.expandByObject(m));
+    const c = box.getCenter(new THREE.Vector3());
+    const g = new THREE.Group();
+    g.name = `peca_${i}`;
+    meshes.forEach(m => { m.geometry.translate(-c.x, -c.y, -c.z); m.name = `${g.name}_${m.material.name}`; m.userData.castShadow = false; g.add(m); });
+    g.position.copy(c);
+    return g;
+  });
+  // centraliza o conjunto
+  const box = new THREE.Box3(); pieces.forEach(p => { p.updateMatrixWorld(true); box.expandByObject(p); });
+  const center = box.getCenter(new THREE.Vector3());
+  pieces.forEach(p => p.position.sub(center));
+  // objetos grandes (caveira) se movem menos que os pequenos (moedas, névoa)
+  const poses = pieces.map((p, i) => {
+    const size = new THREE.Box3().setFromObject(p).getSize(new THREE.Vector3()).length();
+    const k = size > 0.8 ? 0.6 : 1;
+    return drift(seed * 31 + i, p, { pos: 0.07 * k, rot: 0.32 * k });
+  });
+  // escala em que tudo fica dentro da casca durante o ciclo inteiro
+  let worst = 0;
+  const v = new THREE.Vector3(), m4 = new THREE.Matrix4();
+  for (const t of TIMES.filter((_, i) => i % 2 === 0)) pieces.forEach((p, i) => {
+    const { position, quaternion, scale } = poses[i](t);
+    m4.compose(position, quaternion, scale);
+    p.traverse(c => {
+      if (!c.isMesh) return;
+      const a = c.geometry.attributes.position;
+      for (let j = 0; j < a.count; j += 2) {
+        v.fromBufferAttribute(a, j).applyMatrix4(m4);
+        for (const pl of info.planes) worst = Math.max(worst, pl.n.dot(v) / pl.d);
+      }
+    });
+  });
   const out = new THREE.Group();
   out.name = 'recheio';
-  merged.forEach((m, i) => {
-    m.geometry.scale(s, s, s);
-    m.name = 'recheio_' + m.material.name;
-    m.userData.castShadow = false;
-    out.add(m);
+  out.scale.setScalar(info.cfg.fill / worst);
+  pieces.forEach(p => out.add(p));
+  const tracks = pieces.flatMap((p, i) => tracksFor(p.name, poses[i]));
+  return { group: out, tracks };
+}
+
+function glowParticles(info, seed) {
+  const rnd = seeded(seed * 577 + 3);
+  const R = info.inradius;
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'brilho_particula', color: '#2f9dff', emissive: new THREE.Color('#3fb2ff'), emissiveIntensity: 0.4,
+    roughness: 1, transparent: true, depthWrite: false,
   });
-  return out;
+  const grao = new THREE.IcosahedronGeometry(1, 0); // grãos pequenos: 20 faces bastam
+  grao.deleteAttribute('uv');
+  const bola = new THREE.IcosahedronGeometry(1, 1); // partículas grandes, mais redondas
+  bola.deleteAttribute('uv');
+  // 12 correntes no miolo (giram mais) + 10 rente às paredes (balançam pouco, para caber nas bordas)
+  const GRUPOS = 22, POR_GRUPO = 80;
+  const nodes = [], tracks = [];
+  const v = new THREE.Vector3(), m4 = new THREE.Matrix4();
+  // distância máxima do centro, numa direção, em que uma partícula de raio r ainda cabe
+  const alcance = (d, r) => Math.min(...info.planes.filter(pl => pl.n.dot(d) > 1e-6).map(pl => (pl.d * 0.985 - r) / pl.n.dot(d)));
+  for (let gi = 0; gi < GRUPOS; gi++) {
+    const borda = gi >= 12;
+    const node = new THREE.Group();
+    node.name = `luz_${gi}`;
+    const pose = drift(seed * 101 + gi, node, borda ? { pos: R * 0.015, rot: 0.035 } : { pos: R * 0.04, rot: 0.22 });
+    const frames = TIMES.filter((_, i) => i % 3 === 0).map(t => { const p = pose(t); return m4.clone().compose(p.position, p.quaternion, p.scale); });
+    const geos = [];
+    let tries = 0;
+    while (geos.length < POR_GRUPO && tries++ < POR_GRUPO * 40) {
+      // tamanhos variados: muitas pequenas, algumas maiores
+      // mistura de tamanhos: muito grão fino (glitter), partículas médias e algumas grandes e suaves
+      const sorteio = rnd();
+      const r = R * (sorteio < 0.68 ? 0.007 + rnd() * 0.012 : sorteio < 0.94 ? 0.02 + rnd() * 0.02 : 0.045 + rnd() * 0.035);
+      const ball = r > R * 0.03 ? bola : grao;
+      let c;
+      if (borda) {
+        const d = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize();
+        c = d.multiplyScalar(alcance(d, r) * (0.8 + rnd() * 0.2));
+      } else c = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).multiplyScalar(R * 1.5);
+      // a partícula inteira precisa ficar dentro da casca em todos os quadros do movimento
+      const dentro = frames.every(f => { v.copy(c).applyMatrix4(f); return info.planes.every(pl => pl.n.dot(v) + r < pl.d * 0.985); });
+      if (!dentro) continue;
+      geos.push(ball.clone().scale(r, r * (0.8 + rnd() * 0.4), r).translate(c.x, c.y, c.z));
+    }
+    const mesh = new THREE.Mesh(mergeVertices(mergeGeometries(geos)), mat);
+    mesh.name = `${node.name}_brilho`;
+    mesh.userData.castShadow = false;
+    node.add(mesh);
+    nodes.push(node);
+    tracks.push(...tracksFor(node.name, pose));
+  }
+  return { nodes, tracks };
 }
 
 function buildDie(type) {
@@ -508,28 +623,57 @@ function buildDie(type) {
   shell.name = 'casca';
   root.add(shell);
   root.add(numbersMesh(info, drawAtlas(info)));
-  root.add(interior(type, info));
+  const dentro = interior(type, info);
+  root.add(dentro.group);
   const sd = Object.keys(DICE).indexOf(type) + 1;
-  // brilho azul em camadas, da borda até o centro, ocupando todo o volume
-  root.add(glowLayer(info, sd + 60, 0.96, 0.2));
-  root.add(glowLayer(info, sd + 80, 0.78, 0.14));
-  root.add(glowLayer(info, sd + 100, 0.55, 0.08));
-  root.add(glitter(info, sd));
+  // brilho em partículas: bolinhas de luz suaves espalhadas por todo o volume,
+  // em grupos que giram e derivam devagar em volta do centro, como correntes num líquido
+  const luz = glowParticles(info, sd);
+  // pouca purpurina dourada + muita mica furta-cor fininha (o cintilar da resina)
+  const brilho = glitter(info, sd, { count: 160 });
+  const mica = glitter(info, sd + 7, {
+    count: 900, min: 0.004, var: 0.007, name: 'mica',
+    mat: new THREE.MeshPhysicalMaterial({ name: 'mica', color: '#ffffff', metalness: 1, roughness: 0.18,
+      iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessRange: [250, 750] }),
+  });
+  // reflexo interno: uma segunda casca, um pouco menor e virada para dentro, espelhada.
+  // Imita a luz que bate nas facetas por dentro e volta (os "raios" claros da resina).
+  const reflexo = new THREE.Mesh(info.flat.clone().scale(0.95, 0.95, 0.95), new THREE.MeshStandardMaterial({
+    name: 'reflexo', color: '#ffffff', metalness: 1, roughness: 0.04, side: THREE.BackSide, transparent: true, opacity: 0.35, depthWrite: false,
+  }));
+  reflexo.name = 'reflexo';
+  reflexo.userData.castShadow = false;
+  root.add(...luz.nodes, brilho, mica, reflexo);
+  const tracks = [
+    ...dentro.tracks,
+    ...luz.tracks,
+    ...tracksFor(brilho.name, drift(sd * 13 + 4, brilho, { pos: info.inradius * 0.03, rot: 0.12 })),
+    ...tracksFor(mica.name, drift(sd * 13 + 5, mica, { pos: info.inradius * 0.03, rot: 0.15 })),
+  ];
+  root.animations = [new THREE.AnimationClip('liquido', LOOP, tracks)];
   root.userData.glow = 'casca';
   let tris = 0;
   root.traverse(o => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
-  return { root, tris, inradius: info.inradius };
+  return { root, tris, inradius: info.inradius, clip: root.animations[0] };
 }
 
 const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 
-window.buildAll = async () => {
+// animado = false: mesmo dado, congelado num instante do ciclo, sem animação
+window.buildAll = async (animado = true) => {
   await document.fonts.load(FONT.replace('{px}', 40));
   const exporter = new GLTFExporter();
   const files = {}, stats = {};
   for (const type of Object.keys(DICE)) {
-    const { root, tris, inradius } = buildDie(type);
-    const buf = await exporter.parseAsync(root, { binary: true, maxTextureSize: ATLAS });
+    const { root, tris, inradius, clip } = buildDie(type);
+    if (!animado) {
+      const mx = new THREE.AnimationMixer(root);
+      mx.clipAction(clip).play();
+      mx.setTime(1.3);
+      mx.stopAllAction(); // stop não desfaz a pose aplicada
+      root.animations = [];
+    }
+    const buf = await exporter.parseAsync(root, { binary: true, maxTextureSize: ATLAS, animations: animado ? [clip] : [] });
     files[type + '.glb'] = b64(buf);
     stats[type] = { triangulos: Math.round(tris), raioInscrito: +inradius.toFixed(1) };
   }
@@ -545,21 +689,30 @@ stage.appendChild(renderer.domElement);
 const pmrem = new THREE.PMREMGenerator(renderer);
 const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-window.renderPreview = async (view) => {
+let cena = null;
+// t: segundo da animação a mostrar (a prévia em vídeo chama de novo só mudando t)
+window.renderPreview = async (view, t = 0) => {
+  if (cena && cena.view === view) {
+    cena.mixers.forEach(m => m.setTime(t));
+    renderer.render(cena.scene, cena.camera);
+    return;
+  }
   const scene = new THREE.Scene();
+  const mixers = [];
   // fundo transparente sobre uma imagem, como o canvas do Dice So Nice por cima do mapa
   scene.background = null;
   stage.style.background = view === 'mesa' ? "url('/mesa.png') center/cover" : '#ffffff';
   scene.environment = env;
   const sun = new THREE.DirectionalLight('#ffffff', 1.6); sun.position.set(2, 5, 4); scene.add(sun);
   const loader = new GLTFLoader();
-  const load = (t, cor = 'azul') => new Promise((res, rej) => loader.load(`/models/${t}.glb?${Date.now()}`, g => {
+  const load = (t, cor = 'azul') => new Promise((res, rej) => loader.load(`/models/${window.pasta ?? 'animado/'}${t}.glb?${Date.now()}`, g => {
     const d = g.scene.children[0];
     d.traverse(o => {
       if (!o.isMesh) return;
       ajustarMaterial(o.material, CORES[cor]);
       o.material.onBeforeCompile = sh => ajustarShader(sh, o.material);
     });
+    if (g.animations.length) { const mx = new THREE.AnimationMixer(d); mx.clipAction(g.animations[0]).play(); mixers.push(mx); }
     res(d);
   }, undefined, rej));
   const camera = new THREE.PerspectiveCamera(30, 1400 / 900, 1, 5000);
@@ -584,12 +737,20 @@ window.renderPreview = async (view) => {
       scene.add(d);
     }
     camera.position.set(0, 0, 1550);
+  } else if (view === 'animacao') {
+    stage.style.background = "url('/mesa.png') center/cover";
+    const a = await load('d20', 'verde'); a.position.set(-150, 0, 0); a.rotation.set(0.5, -0.6, 0.2); a.scale.setScalar(1.45);
+    const b = await load('d12', 'azul'); b.position.set(175, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.45);
+    scene.add(a, b);
+    camera.position.set(0, 0, 900);
   } else {
     const a = await load('d20'); a.position.set(-130, 0, 0); a.rotation.set(0.5, -0.6, 0.2); a.scale.setScalar(1.35);
     const b = await load('d12'); b.position.set(160, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.35);
     scene.add(a, b);
     camera.position.set(0, 0, 900);
   }
+  cena = { view, scene, camera, mixers };
+  mixers.forEach(m => m.setTime(t));
   renderer.render(scene, camera);
 };
 
