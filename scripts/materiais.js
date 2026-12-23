@@ -10,7 +10,7 @@
 // THREE.AdditiveBlending (o Dice So Nice embute o three.js e não o exporta)
 const ADDITIVE_BLENDING = 2;
 
-const RECHEIO = new Set(['osso', 'sombra', 'aco', 'madeira', 'bronze', 'ouro', 'rubi', 'purpurina', 'mica']);
+const RECHEIO = new Set(['osso', 'sombra', 'aco', 'madeira', 'bronze', 'ouro', 'rubi', 'purpurina', 'mica', 'olho']);
 
 export function ajustarMaterial(material, paleta = null) {
   if (!material) return material;
@@ -37,6 +37,19 @@ export function ajustarMaterial(material, paleta = null) {
         material.userData.contorno = new material.color.constructor(paleta.contorno);
       }
       break;
+    case 'pele':
+      // borda acesa na cor do dado (ver ajustarShader)
+      material.transparent = true;
+      material.blending = ADDITIVE_BLENDING;
+      material.depthWrite = false;
+      if (paleta) { material.color.set(paleta.brilho); material.emissive.set(paleta.brilhoEmissivo); }
+      break;
+    case 'bolha':
+      // bolha de ar: só o aro brilha (ver ajustarShader)
+      material.transparent = true;
+      material.blending = ADDITIVE_BLENDING;
+      material.depthWrite = false;
+      break;
     case 'brilho':
     case 'brilho_particula':
       material.transparent = true;
@@ -58,8 +71,8 @@ export function ajustarMaterial(material, paleta = null) {
   }
   // cada variação de shader precisa da própria chave, senão o three.js reaproveita
   // o programa de outro material (ex.: o contorno de outra cor)
-  if (material.name === 'brilho_particula' || (material.name === 'numeros' && paleta)) {
-    const chave = `cubogel-${material.name}-${paleta?.contorno ?? ''}`;
+  if (material.name === 'brilho_particula' || material.name === 'bolha' || material.name === 'pele' || (material.name === 'numeros' && paleta)) {
+    const chave = `cubogel-${material.name}-${paleta?.contorno ?? ''}-${paleta?.brilho ?? ''}`;
     material.customProgramCacheKey = () => chave;
   }
   material.needsUpdate = true;
@@ -75,6 +88,25 @@ export function ajustarShader(shader, material) {
       `#include <dithering_fragment>
       float cuboGelBorda = abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
       gl_FragColor.rgb *= cuboGelBorda * cuboGelBorda;`
+    );
+    return;
+  }
+  if (material?.name === 'pele') {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `#include <dithering_fragment>
+      float cuboGelPele = 1.0 - abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
+      gl_FragColor.rgb *= pow( cuboGelPele, 3.0 ) * 1.1;`
+    );
+    return;
+  }
+  if (material?.name === 'bolha') {
+    // o contrário da partícula: o centro some e o aro acende, como bolha de ar na resina
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `#include <dithering_fragment>
+      float cuboGelAro = 1.0 - abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
+      gl_FragColor.rgb *= pow( cuboGelAro, 2.0 ) * 2.2;`
     );
     return;
   }

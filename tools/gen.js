@@ -19,13 +19,13 @@ const range = (a, b, s = 1) => { const r = []; for (let i = a; i <= b; i += s) r
 // perLine: quantos quadros (de 256 px) por linha o Dice So Nice põe no atlas de cada forma;
 // canvas: tamanho do atlas dele (potência de 2), que define a escala do mapa UV
 const DICE = {
-  d4: { shape: 'd4', perLine: 3, canvas: 1024, labels: range(1, 4), fill: 0.8 },
-  d6: { shape: 'd6', perLine: 3, canvas: 1024, labels: range(1, 6), fill: 0.8 },
-  d8: { shape: 'd8', perLine: 4, canvas: 1024, labels: range(1, 8), fill: 0.8 },
-  d10: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(1, 9), '0'], fill: 0.8 },
-  d100: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(10, 90, 10), '00'], fill: 0.8 },
-  d12: { shape: 'd12', perLine: 4, canvas: 1024, labels: range(1, 12), fill: 0.8 },
-  d20: { shape: 'd20', perLine: 5, canvas: 2048, labels: range(1, 20), fill: 0.8 },
+  d4: { shape: 'd4', perLine: 3, canvas: 1024, labels: range(1, 4), fill: 0.9 },
+  d6: { shape: 'd6', perLine: 3, canvas: 1024, labels: range(1, 6), fill: 0.9 },
+  d8: { shape: 'd8', perLine: 4, canvas: 1024, labels: range(1, 8), fill: 0.9 },
+  d10: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(1, 9), '0'], fill: 0.9 },
+  d100: { shape: 'd10', perLine: 4, canvas: 1024, labels: [...range(10, 90, 10), '00'], fill: 0.9 },
+  d12: { shape: 'd12', perLine: 4, canvas: 1024, labels: range(1, 12), fill: 0.9 },
+  d20: { shape: 'd20', perLine: 5, canvas: 2048, labels: range(1, 20), fill: 0.9 },
 };
 
 // ---------- materiais ----------
@@ -38,6 +38,7 @@ const M = {
   gold: new THREE.MeshStandardMaterial({ name: 'ouro', color: '#ffcf55', metalness: 0.45, roughness: 0.3 }),
   red: new THREE.MeshStandardMaterial({ name: 'rubi', color: '#d23b3b', roughness: 0.25 }),
   cloud: new THREE.MeshStandardMaterial({ name: 'nevoa', color: '#ffffff', roughness: 0.95 }),
+  eye: new THREE.MeshStandardMaterial({ name: 'olho', color: '#fff6c8', emissive: new THREE.Color('#ffd95a'), emissiveIntensity: 4, roughness: 0.4 }),
 };
 
 function jelly(inradius) {
@@ -52,7 +53,7 @@ function jelly(inradius) {
     thickness: inradius * 0.8,
     attenuationColor: new THREE.Color('#1aa0f2'),
     attenuationDistance: inradius * 0.85, // cor mais funda, como resina tingida
-    clearcoat: 1,
+    clearcoat: 0.7,
     clearcoatRoughness: 0.05,
     // prisma: a luz que atravessa se separa em cores e a superfície ganha um furta-cor suave
     dispersion: 4,
@@ -197,6 +198,69 @@ function glitter(info, seed, { count = 380, min = 0.008, var: vary = 0.012, mat 
 }
 
 // normais meio suavizadas: as faces continuam planas, mas a luz escorre pelas arestas como numa gelatina
+// ---------- superfície de gelatina ----------
+// A casca deixa de ser um poliedro duro: cantos arredondados, faces estufadas, ondulações
+// irregulares e duas "ondas" (morph targets) que percorrem a superfície na animação.
+// A física do Dice So Nice continua usando a forma padrão; isto é só o visual.
+function tessellate(geo, N) {
+  const src = geo.index ? geo.toNonIndexed() : geo;
+  const names = Object.keys(src.attributes);
+  const out = Object.fromEntries(names.map(n => [n, []]));
+  const pt = (t, a, b, c) => {
+    for (const n of names) {
+      const at = src.attributes[n], k = at.itemSize;
+      for (let j = 0; j < k; j++) out[n].push(at.getComponent(t * 3, j) * a + at.getComponent(t * 3 + 1, j) * b + at.getComponent(t * 3 + 2, j) * c);
+    }
+  };
+  for (let t = 0; t < src.attributes.position.count / 3; t++) {
+    for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) {
+      const b = (i, j) => [i / N, j / N, 1 - (i + j) / N];
+      pt(t, ...b(i, j)); pt(t, ...b(i + 1, j)); pt(t, ...b(i, j + 1));
+      if (i + j < N - 1) { pt(t, ...b(i + 1, j)); pt(t, ...b(i + 1, j + 1)); pt(t, ...b(i, j + 1)); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  for (const n of names) g.setAttribute(n, new THREE.Float32BufferAttribute(out[n], src.attributes[n].itemSize));
+  return g;
+}
+function gelForms(info, seed) {
+  const R = info.inradius, BETA = { d4: 5, d6: 7, d8: 7 }[info.cfg.shape] ?? 8;
+  const rnd = seeded(seed * 97 + 5);
+  const dir = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize().multiplyScalar(2.6 / R);
+  const off = rnd() * 100;
+  const base = p => {
+    const u = p.clone().normalize();
+    // poliedro arredondado: "mínimo suave" das distâncias até os planos das faces,
+    // então arestas e pontas ficam moles e o meio das faces quase não muda
+    let acc = 0;
+    for (const pl of info.planes) { const c = pl.n.dot(u); if (c > 1e-4) acc += Math.exp(-BETA * (pl.d / c) / R); }
+    const r = -Math.log(acc) * R / BETA;
+    const q = u.clone().multiplyScalar(r * 1.015);
+    const f = 2.4 / R;
+    const n = fbm(q.x * f + off, q.y * f + off, q.z * f + off) - 0.47; // calombos irregulares
+    return { q: q.addScaledVector(u, n * R * 0.07), u };
+  };
+  return {
+    base: p => base(p).q,
+    // duas formas em quadratura: misturadas com cos/sen, viram uma onda que anda pela gelatina
+    a: p => { const { q, u } = base(p); return q.addScaledVector(u, Math.sin(dir.dot(p)) * R * 0.028); },
+    b: p => { const { q, u } = base(p); return q.addScaledVector(u, Math.cos(dir.dot(p)) * R * 0.028); },
+  };
+}
+function gelify(geo, forms) {
+  const g = mergeVertices(geo, 1e-4);
+  const P = g.attributes.position, v = new THREE.Vector3();
+  const make = fn => { const a = new Float32Array(P.count * 3); for (let i = 0; i < P.count; i++) { fn(v.fromBufferAttribute(P, i)).toArray(a, i * 3); } return a; };
+  const normalsOf = arr => { const t = g.clone(); t.setAttribute('position', new THREE.BufferAttribute(arr, 3)); t.computeVertexNormals(); return t.attributes.normal; };
+  const pa = make(forms.a), pb = make(forms.b);
+  g.setAttribute('position', new THREE.BufferAttribute(make(forms.base), 3));
+  g.computeVertexNormals();
+  g.morphAttributes.position = [new THREE.BufferAttribute(pa, 3), new THREE.BufferAttribute(pb, 3)];
+  g.morphAttributes.normal = [normalsOf(pa), normalsOf(pb)];
+  g.morphTargetsRelative = false;
+  return g;
+}
+
 function softenNormals(geo, amount) {
   const pos = geo.attributes.position, nor = geo.attributes.normal;
   const key = i => `${pos.getX(i).toFixed(2)},${pos.getY(i).toFixed(2)},${pos.getZ(i).toFixed(2)}`;
@@ -226,7 +290,11 @@ function skull() {
   g.add(mesh(new THREE.SphereGeometry(0.5, 24, 16), M.bone, [0, 0.12, 0], [0, 0, 0], [0.9, 0.85, 1]));
   g.add(mesh(new THREE.SphereGeometry(0.38, 20, 14), M.bone, [0, -0.12, 0.16], [0, 0, 0], [0.88, 0.78, 0.85]));
   g.add(mesh(new THREE.BoxGeometry(0.4, 0.16, 0.3), M.bone, [0, -0.37, 0.14]));
-  for (const x of [-0.16, 0.16]) g.add(mesh(new THREE.SphereGeometry(0.12, 14, 10), M.dark, [x, -0.04, 0.38], [0, 0, 0], [1, 0.9, 0.7]));
+  for (const x of [-0.16, 0.16]) {
+    g.add(mesh(new THREE.SphereGeometry(0.12, 14, 10), M.dark, [x, -0.04, 0.38], [0, 0, 0], [1, 0.9, 0.7]));
+    // brasinha no fundo da órbita: a caveira "olha" de dentro da gelatina
+    g.add(mesh(new THREE.SphereGeometry(0.06, 10, 8), M.eye, [x, -0.04, 0.455]));
+  }
   g.add(mesh(new THREE.ConeGeometry(0.055, 0.12, 3), M.dark, [0, -0.19, 0.45], [Math.PI, 0, 0]));
   g.add(mesh(new THREE.BoxGeometry(0.3, 0.07, 0.06), M.dark, [0, -0.32, 0.29]));
   for (let i = 0; i < 5; i++) g.add(mesh(new THREE.BoxGeometry(0.045, 0.06, 0.04), M.bone, [-0.11 + i * 0.055, -0.31, 0.32]));
@@ -306,19 +374,53 @@ function cloud(seed, r = 0.3) {
 }
 const place = (o, p, r = [0, 0, 0], s = 1) => { o.position.set(...p); o.rotation.set(...r); o.scale.multiplyScalar(s); return o; };
 
+function axe(len = 1) {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.9 * len, 10), M.wood, [0, -0.1 * len, 0]));
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.1); s.quadraticCurveTo(0.18, -0.16, 0.3, -0.24); s.quadraticCurveTo(0.26, 0, 0.3, 0.24);
+  s.quadraticCurveTo(0.18, 0.16, 0, 0.1); s.closePath();
+  const head = new THREE.ExtrudeGeometry(s, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 1 });
+  head.translate(0.02, 0.28 * len, -0.015);
+  g.add(mesh(head, M.steel));
+  g.add(mesh(new THREE.BoxGeometry(0.09, 0.2, 0.08), M.steel, [0, 0.28 * len, 0]));
+  return g;
+}
+function shield() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.05, 28), M.wood, [0, 0, 0], [Math.PI / 2, 0, 0]));
+  g.add(mesh(new THREE.TorusGeometry(0.34, 0.03, 8, 28), M.bronze));
+  g.add(mesh(new THREE.SphereGeometry(0.09, 14, 10), M.bronze, [0, 0, 0.03], [0, 0, 0], [1, 1, 0.6]));
+  for (const a of [0, Math.PI / 2]) g.add(mesh(new THREE.BoxGeometry(0.62, 0.05, 0.02), M.bronze, [0, 0, 0.03], [0, 0, a]));
+  return g;
+}
+function mace() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8), M.wood, [0, -0.15, 0]));
+  g.add(mesh(new THREE.SphereGeometry(0.12, 14, 10), M.steel, [0, 0.2, 0]));
+  for (let i = 0; i < 8; i++) {
+    const v = new THREE.Vector3().setFromSphericalCoords(0.13, Math.acos(1 - 2 * (i + 0.5) / 8), i * 2.4);
+    const c = mesh(new THREE.ConeGeometry(0.035, 0.09, 6), M.steel, [v.x, v.y + 0.2, v.z]);
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize());
+    g.add(c);
+  }
+  return g;
+}
+const dagger = () => sword(0.6);
+
+// O cubo derrete o que é vivo: sobram armas, tesouro e alguns ossos. Caveira só em poucos dados.
 const CONTENTS = {
-  d4: () => [place(skull(), [0, 0, 0], [-0.2, 0.4, 0]), place(coin(), [0.35, -0.3, 0.1], [1.1, 0, 0.4], 0.8)],
-  d6: () => [place(skull(), [-0.05, -0.1, 0.05], [-0.15, 0.25, 0]), place(arrow(), [0.05, 0.1, -0.25], [0.3, 0.2, -0.85], 1.1),
-    place(sword(0.85), [0.15, 0.05, -0.1], [0.2, -0.6, 0.6]), place(cloud(1, 0.22), [-0.35, -0.35, -0.3]), place(cloud(2, 0.18), [0.4, -0.4, 0.2])],
-  d8: () => [place(skull(), [0, 0.05, 0], [-0.2, -0.3, 0]), place(key(), [0.25, -0.2, -0.25], [0.4, 0.5, 0.9], 0.9), place(cloud(3, 0.2), [-0.3, -0.35, -0.2])],
-  d10: () => [place(skull(), [0, 0.1, 0.05], [-0.1, 0.3, 0], 0.85), place(bone(0.75), [0, -0.05, -0.2], [0.2, 0, 0.9]),
-    place(bone(0.75), [0, -0.05, -0.22], [0.2, 0, -0.9]), place(cloud(4, 0.2), [0.3, -0.35, 0.1])],
+  d4: () => [place(dagger(), [-0.1, 0, 0], [0.3, 0.2, 0.7]), place(coin(), [0.3, -0.25, 0.1], [1.1, 0, 0.4], 0.8), place(bone(0.5), [0.1, 0.25, -0.1], [0.4, 0.3, -1.1])],
+  d6: () => [place(shield(), [-0.1, 0, -0.2], [0.2, 0.5, 0.1], 0.9), place(sword(0.9), [0.15, 0.05, 0.2], [0.2, -0.6, 0.6]),
+    place(coin(), [-0.35, -0.35, 0.25], [1.2, 0, 0.3]), place(coin(), [0.35, -0.3, -0.1], [0.8, 0.4, 0])],
+  d8: () => [place(axe(0.9), [0, 0, 0], [0.2, 0.4, -0.5]), place(key(), [0.25, -0.2, 0.25], [0.4, 0.5, 0.9], 0.9), place(bone(0.6), [-0.25, -0.25, -0.15], [0.2, 0, 1.2])],
+  d10: () => [place(mace(), [-0.1, 0.05, 0], [0.2, 0.3, 0.6]), place(arrow(), [0.15, 0, 0.1], [0.3, 0.2, -0.85], 0.9), place(potion(), [0.25, -0.3, -0.15], [0.2, 0, -0.3], 0.8)],
   d100: () => [place(potion(), [-0.12, 0.05, 0], [0.1, 0, 0.25]), place(coin(), [0.25, -0.2, 0.1], [1.2, 0.3, 0.2]),
     place(coin(), [0.2, -0.12, -0.15], [0.9, 0.1, -0.3]), place(coin(), [-0.05, -0.3, 0.2], [1.4, 0, 0]), place(key(), [0.25, 0.15, -0.1], [0.3, 0.2, -0.6], 0.8)],
-  d12: () => [place(skull(), [0, -0.05, 0.05], [-0.15, 0.3, 0]), place(crown(), [0.02, 0.42, -0.02], [-0.25, 0, 0.18], 0.95),
-    place(bone(0.85), [0, -0.15, -0.3], [0.3, 0.4, 1.2]), place(cloud(5, 0.2), [-0.4, -0.35, 0.1])],
-  d20: () => [place(skull(), [-0.05, -0.05, 0.08], [-0.15, 0.35, 0.05]), place(sword(1.1), [0.2, 0.0, 0.3], [0.1, 0.3, -0.75]),
-    place(coin(), [-0.4, -0.3, -0.15], [1.2, 0, 0.3]), place(cloud(6, 0.22), [-0.35, 0.3, -0.3]), place(cloud(7, 0.18), [0.35, -0.4, 0.15])],
+  d12: () => [place(skull(), [-0.1, -0.05, 0.05], [-0.15, 0.3, 0], 0.75), place(crown(), [-0.08, 0.36, -0.02], [-0.25, 0, 0.18], 0.75),
+    place(dagger(), [0.3, 0, -0.1], [0.2, 0.3, -0.5]), place(bone(0.7), [0, -0.2, -0.3], [0.3, 0.4, 1.2]), place(coin(), [0.3, -0.35, 0.2], [1.1, 0, 0.2])],
+  d20: () => [place(sword(1.1), [0.05, 0, 0.1], [0.1, 0.3, -0.75]), place(axe(0.85), [-0.15, 0, -0.15], [0.3, -0.5, 0.7]),
+    place(shield(), [0.1, 0.05, -0.35], [0.3, -0.3, 0.2], 0.7), place(coin(), [-0.4, -0.3, 0.2], [1.2, 0, 0.3]), place(bone(0.55), [0.3, -0.35, 0.25], [0.5, 0.2, 0.6])],
 };
 
 // névoa leitosa espalhada (como as nuvens brancas da resina da referência)
@@ -392,7 +494,7 @@ function drawAtlas(info) {
       for (let k = 0; k < 3; k++) {
         if (k === 0) hShift = 1.13; else if (k === 1) { hShift = 0.87; wShift = 1.13; } else wShift = 0.87;
         const px = ts / 2 * wShift + tx, py = (ts / 2 - ts * 0.3) * hShift + ty;
-        ctx.lineWidth = fs * 0.22; ctx.strokeText(String(triplet[k]), px, py);
+        ctx.lineWidth = fs * 0.3; ctx.strokeText(String(triplet[k]), px, py);
         ctx.fillText(String(triplet[k]), px, py);
         ctx.translate(ts / 2 + tx, ts / 2 + ty); ctx.rotate(Math.PI * 2 / 3); ctx.translate(-ts / 2 - tx, -ts / 2 - ty);
       }
@@ -418,7 +520,7 @@ function drawAtlas(info) {
     // d10 em pipa: o centro visual fica um pouco acima do centroide
     if (cfg.shape === 'd10') cy -= side * 0.04;
     // contorno azul-escuro: o número continua legível mesmo com a caveira branca por trás
-    ctx.lineWidth = fs * 0.17;
+    ctx.lineWidth = fs * 0.27;
     ctx.strokeText(label, cx, cy + fs * 0.04);
     ctx.fillText(label, cx, cy + fs * 0.04);
     if (label === '6' || label === '9') {
@@ -435,7 +537,7 @@ function numbersMesh(info, canvas) {
   const keep = labelTiles.flatMap(t => tiles.get(t));
   const P = [], N = [], U = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
-  const lift = info.inradius * 0.006;
+  const lift = info.inradius * 0.014;
   for (const t of keep) {
     a.fromBufferAttribute(src.position, t * 3); b.fromBufferAttribute(src.position, t * 3 + 1); c.fromBufferAttribute(src.position, t * 3 + 2);
     n.subVectors(c, b).cross(new THREE.Vector3().subVectors(a, b)).normalize();
@@ -511,7 +613,7 @@ function tracksFor(name, pose, withScale = false) {
 // cada objeto vira um grupo próprio (malhas juntas por material), com o pivô no centro dele
 function interior(type, info) {
   const seed = Object.keys(DICE).indexOf(type) + 1;
-  const objs = [...CONTENTS[type](), ...wisps(seed, 3)];
+  const objs = CONTENTS[type]().filter(o => !(o.isMesh && o.material === M.cloud)); // sem bolotas de névoa: liam como neve
   const pieces = objs.map((o, i) => {
     o.updateMatrixWorld(true);
     const byMat = new Map();
@@ -538,8 +640,10 @@ function interior(type, info) {
   // objetos grandes (caveira) se movem menos que os pequenos (moedas, névoa)
   const poses = pieces.map((p, i) => {
     const size = new THREE.Box3().setFromObject(p).getSize(new THREE.Vector3()).length();
-    const k = size > 0.8 ? 0.6 : 1;
-    return drift(seed * 31 + i, p, { pos: 0.07 * k, rot: 0.32 * k });
+    // armas compridas balançam devagar (se girassem, teriam de encolher para caber); moedas e chaves rodopiam
+    return size > 0.55
+      ? drift(seed * 31 + i, p, { pos: 0.05, rot: 0.3 })
+      : drift(seed * 31 + i, p, { pos: 0.09, rot: 1.1 });
   });
   // escala em que tudo fica dentro da casca durante o ciclo inteiro
   let worst = 0;
@@ -580,7 +684,7 @@ function glowParticles(info, seed) {
   const nodes = [], tracks = [];
   const v = new THREE.Vector3(), m4 = new THREE.Matrix4();
   // distância máxima do centro, numa direção, em que uma partícula de raio r ainda cabe
-  const alcance = (d, r) => Math.min(...info.planes.filter(pl => pl.n.dot(d) > 1e-6).map(pl => (pl.d * 0.985 - r) / pl.n.dot(d)));
+  const alcance = (d, r) => Math.min(...info.planes.filter(pl => pl.n.dot(d) > 1e-6).map(pl => (pl.d * 0.95 - r) / pl.n.dot(d)));
   for (let gi = 0; gi < GRUPOS; gi++) {
     const borda = gi >= 12;
     const node = new THREE.Group();
@@ -601,7 +705,7 @@ function glowParticles(info, seed) {
         c = d.multiplyScalar(alcance(d, r) * (0.8 + rnd() * 0.2));
       } else c = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).multiplyScalar(R * 1.5);
       // a partícula inteira precisa ficar dentro da casca em todos os quadros do movimento
-      const dentro = frames.every(f => { v.copy(c).applyMatrix4(f); return info.planes.every(pl => pl.n.dot(v) + r < pl.d * 0.985); });
+      const dentro = frames.every(f => { v.copy(c).applyMatrix4(f); return info.planes.every(pl => pl.n.dot(v) + r < pl.d * 0.95); });
       if (!dentro) continue;
       geos.push(ball.clone().scale(r, r * (0.8 + rnd() * 0.4), r).translate(c.x, c.y, c.z));
     }
@@ -615,14 +719,64 @@ function glowParticles(info, seed) {
   return { nodes, tracks };
 }
 
+// bolhas de ar que sobem, crescem e estouram no alto (o cubo "digerindo")
+function bubbles(info, seed, n = 12) {
+  const rnd = seeded(seed * 211 + 9);
+  const R = info.inradius;
+  const mat = new THREE.MeshStandardMaterial({ name: 'bolha', color: '#ffffff', emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.6,
+    roughness: 0.1, transparent: true, depthWrite: false });
+  const geo = new THREE.IcosahedronGeometry(1, 2); geo.deleteAttribute('uv');
+  const inside = (p, r) => info.planes.every(pl => pl.n.dot(p) + r < pl.d * 0.97);
+  const nodes = [], tracks = [];
+  for (let i = 0; i < n; i++) {
+    const r = R * (0.06 + Math.pow(rnd(), 1.6) * 0.09);
+    let x, z, lo, hi, tries = 0;
+    do {
+      x = (rnd() * 2 - 1) * R * 0.6; z = (rnd() * 2 - 1) * R * 0.6;
+      const ys = []; for (let y = -R * 1.6; y <= R * 1.6; y += R * 0.02) if (inside(new THREE.Vector3(x, y, z), r * 1.2)) ys.push(y);
+      lo = ys[0]; hi = ys[ys.length - 1];
+    } while ((lo === undefined || hi - lo < R * 0.6) && tries++ < 50);
+    if (lo === undefined) continue;
+    const ciclos = rnd() < 0.6 ? 1 : 2, fase = rnd(), wob = rnd() * Math.PI * 2;
+    const m = new THREE.Mesh(geo, mat);
+    m.name = `bolha_${i}`;
+    m.userData.castShadow = false;
+    nodes.push(m);
+    const P = [], S = [];
+    for (const t of TIMES) {
+      const f = ((ciclos * t / LOOP + fase) % 1 + 1) % 1;
+      // some perto do começo e do fim do trajeto (a volta para baixo acontece invisível)
+      const e = Math.max(0, Math.min(1, (f - 0.08) / 0.15, (0.9 - f) / 0.06));
+      const sw = Math.sin(f * Math.PI * 4 + wob) * r * 0.5;
+      P.push(x + sw, lo + (hi - lo) * f, z + Math.cos(f * Math.PI * 3 + wob) * r * 0.4);
+      const k = r * e * (0.7 + 0.3 * f);
+      S.push(k, k, k);
+    }
+    P.splice(-3, 3, ...P.slice(0, 3)); S.splice(-3, 3, ...S.slice(0, 3));
+    tracks.push(new THREE.VectorKeyframeTrack(`${m.name}.position`, TIMES, P), new THREE.VectorKeyframeTrack(`${m.name}.scale`, TIMES, S));
+  }
+  return { nodes, tracks };
+}
+
 function buildDie(type) {
   const info = analyse(type);
   const root = new THREE.Group();
   root.name = 'cubo_gelatinoso_' + type;
-  const shell = new THREE.Mesh(softenNormals(info.flat.clone(), 0.15), jelly(info.inradius));
+  const sdG = Object.keys(DICE).indexOf(type) + 1;
+  const forms = gelForms(info, sdG);
+  const shellGeo = info.flat.clone(); shellGeo.deleteAttribute('uv'); shellGeo.deleteAttribute('normal');
+  const shell = new THREE.Mesh(gelify(tessellate(shellGeo, info.cfg.shape === 'd20' ? 7 : 10), forms), jelly(info.inradius));
   shell.name = 'casca';
-  root.add(shell);
-  root.add(numbersMesh(info, drawAtlas(info)));
+  // película de gelatina: a borda acende, como o contorno mole de um cubo gelatinoso
+  const pele = new THREE.Mesh(shell.geometry, new THREE.MeshStandardMaterial({ name: 'pele', color: '#ffffff', emissive: new THREE.Color('#ffffff'),
+    emissiveIntensity: 0.5, roughness: 0.3, transparent: true, depthWrite: false }));
+  pele.name = 'pele';
+  pele.userData.castShadow = false;
+  const nums = numbersMesh(info, drawAtlas(info));
+  const ng = nums.geometry; ng.deleteAttribute('normal');
+  nums.geometry = gelify(tessellate(ng, 8), forms);
+  for (const m of [shell, pele, nums]) m.updateMorphTargets();
+  root.add(shell, pele, nums);
   const dentro = interior(type, info);
   root.add(dentro.group);
   const sd = Object.keys(DICE).indexOf(type) + 1;
@@ -639,16 +793,31 @@ function buildDie(type) {
   // reflexo interno: uma segunda casca, um pouco menor e virada para dentro, espelhada.
   // Imita a luz que bate nas facetas por dentro e volta (os "raios" claros da resina).
   const reflexo = new THREE.Mesh(info.flat.clone().scale(0.95, 0.95, 0.95), new THREE.MeshStandardMaterial({
-    name: 'reflexo', color: '#ffffff', metalness: 1, roughness: 0.04, side: THREE.BackSide, transparent: true, opacity: 0.35, depthWrite: false,
+    name: 'reflexo', color: '#ffffff', metalness: 1, roughness: 0.04, side: THREE.BackSide, transparent: true, opacity: 0.2, depthWrite: false,
   }));
   reflexo.name = 'reflexo';
   reflexo.userData.castShadow = false;
-  root.add(...luz.nodes, brilho, mica, reflexo);
+  const bolhas = bubbles(info, sd);
+  root.add(...luz.nodes, brilho, mica, reflexo, ...bolhas.nodes);
+  // tudo dentro de um "corpo" que balança como gelatina (3 vezes por ciclo, volume quase constante)
+  const corpo = new THREE.Group();
+  corpo.name = 'corpo';
+  corpo.add(...root.children);
+  root.add(corpo);
+  const balanco = [], A = 0.03;
+  for (const t of TIMES) {
+    const w = 2 * Math.PI * 3 * t / LOOP;
+    balanco.push(1 + A * Math.sin(w), 1 + A * Math.sin(w + 2.1), 1 + A * Math.sin(w + 4.2));
+  }
   const tracks = [
     ...dentro.tracks,
     ...luz.tracks,
     ...tracksFor(brilho.name, drift(sd * 13 + 4, brilho, { pos: info.inradius * 0.03, rot: 0.12 })),
     ...tracksFor(mica.name, drift(sd * 13 + 5, mica, { pos: info.inradius * 0.03, rot: 0.15 })),
+    ...bolhas.tracks,
+    new THREE.VectorKeyframeTrack('corpo.scale', TIMES, balanco),
+    ...['casca', 'pele', 'numeros'].map(n => new THREE.NumberKeyframeTrack(`${n}.morphTargetInfluences`, TIMES,
+      TIMES.flatMap(t => { const w = 2 * Math.PI * 2 * t / LOOP; return [Math.cos(w), Math.sin(w)]; }))),
   ];
   root.animations = [new THREE.AnimationClip('liquido', LOOP, tracks)];
   root.userData.glow = 'casca';
@@ -737,10 +906,17 @@ window.renderPreview = async (view, t = 0) => {
       scene.add(d);
     }
     camera.position.set(0, 0, 1550);
+  } else if (view === 'perto') {
+    stage.style.background = "url('/mesa.png') center/cover";
+    for (const [i, [t, cor]] of [['d20', 'verde'], ['d6', 'rosa'], ['d8', 'amarelo'], ['d4', 'lilas']].entries()) {
+      const d = await load(t, cor); d.position.set(-480 + i * 320, 0, 0); d.rotation.set(0.45, -0.5, 0.15); d.scale.setScalar(t === 'd20' ? 1.25 : 1.45);
+      scene.add(d);
+    }
+    camera.position.set(0, 0, 1650);
   } else if (view === 'animacao') {
     stage.style.background = "url('/mesa.png') center/cover";
     const a = await load('d20', 'verde'); a.position.set(-150, 0, 0); a.rotation.set(0.5, -0.6, 0.2); a.scale.setScalar(1.45);
-    const b = await load('d12', 'azul'); b.position.set(175, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.45);
+    const b = await load('d6', 'rosa'); b.position.set(175, 0, 0); b.rotation.set(0.3, 0.5, -0.1); b.scale.setScalar(1.45);
     scene.add(a, b);
     camera.position.set(0, 0, 900);
   } else {

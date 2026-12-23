@@ -72,7 +72,7 @@ if (!previewOnly) {
 
 // prévia: recarrega os .glb gravados com o GLTFLoader (o mesmo caminho do Dice So Nice)
 fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
-for (const view of process.argv.includes('--video') ? [] : ['set', 'atlas', 'mesa', 'cores']) {
+for (const view of process.argv.includes('--video') ? [] : ['set', 'atlas', 'mesa', 'cores', 'perto']) {
   await page.evaluate(v => window.renderPreview(v), view);
   await page.waitForTimeout(500);
   await page.locator('#stage').screenshot({ path: path.join(root, 'docs', `preview-${view}.png`) });
