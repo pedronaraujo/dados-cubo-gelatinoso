@@ -1,11 +1,11 @@
 # Dados de Cubo Gelatinoso
 
-Conjunto de dados 3D para o [Dice So Nice!](https://gitlab.com/riccisi/foundryvtt-dice-so-nice) no Foundry VTT, com cara de cubo gelatinoso: gelatina translúcida como resina, reflexos nas facetas, glitter de luz colorida, números brancos e tralha de aventureiro presa no meio.
+Conjunto de dados 3D para o [Dice So Nice!](https://gitlab.com/riccisi/foundryvtt-dice-so-nice) no Foundry VTT, com cara de cubo gelatinoso: gelatina mole de cantos arredondados, superfície ondulada, glitter de luz colorida, bolhas, números brancos e o que sobrou dos aventureiros preso no meio: armas, tesouro e ossos.
 
 Sete cores claras: azul, rosa, verde, amarelo, lilás, cereja e laranja. Cada cor vem em duas versões:
 
 - **Cubo Gelatinoso**: o dado parado, com o mesmo visual do animado;
-- **Cubo Gelatinoso Animado**: o interior se move como líquido. Os objetos flutuam devagar e o glitter de luz deriva em correntes. O ciclo tem 8 segundos e se repete sem emenda ([vídeo](docs/preview-animacao.mp4)).
+- **Cubo Gelatinoso Animado**: o interior se move como líquido. A gelatina treme e ondula, bolhas sobem e estouram, as armas balançam, moedas e chaves rodopiam e o glitter de luz deriva em correntes. O ciclo tem 8 segundos e se repete sem emenda ([vídeo](docs/preview-animacao.mp4)).
 
 ![As sete cores](docs/preview-cores.png)
 
@@ -37,11 +37,13 @@ Os dados usam o modelo 3D próprio, então a cor e o material escolhidos no Dice
 
 Cada `.glb` em `models/` tem estas partes:
 
-- **casca**: a mesma geometria do dado padrão do Dice So Nice (por isso o dado cai e lê o resultado igual), com transmissão, dispersão e furta-cor, em cor funda como resina tingida;
+- **casca**: a geometria do dado padrão do Dice So Nice, subdividida e amolecida (cantos arredondados, calombos e duas ondas em morph targets), com transmissão, dispersão e furta-cor. A física continua usando a forma padrão, então o dado cai e lê o resultado igual;
+- **pele**: a mesma superfície, com a borda acesa na cor do dado;
+- **bolhas**: bolhas de ar que sobem e estouram;
 - **reflexo**: uma segunda casca, menor e espelhada por dentro, que faz as facetas brilharem por dentro;
 - **brilho**: cerca de 1.700 partículas de luz de tamanhos misturados (muito grão fino, algumas médias e poucas grandes), somadas à cor;
 - **números**: película branca com contorno, colada nas faces com o mesmo mapa UV do Dice So Nice;
-- **recheio, purpurina e mica**: caveira, espada etc., modelados de forma procedural, mais flocos dourados e flocos finos furta-cor.
+- **recheio, purpurina e mica**: espada, machado, escudo, maça, adaga, moedas, ossos (caveira só no d12) etc., modelados de forma procedural, mais flocos dourados e flocos finos furta-cor.
 
 Os `.glb` são um só conjunto. Cada cor é um `DiceSystem` próprio que, em `scripts/materiais.js`, troca as cores da casca, do brilho e do contorno dos números (`scripts/cores.js`). O mesmo ajuste desenha o recheio e os números depois da casca: assim o recheio não fica tingido e os números das faces de trás não aparecem espelhados através da gelatina. Se a API de sistemas do Dice So Nice não estiver disponível, só o conjunto azul é registrado.
 
