@@ -29,7 +29,7 @@ No Foundry, em **Módulos complementares → Instalar módulo**, cole o manifest
 https://raw.githubusercontent.com/pedronaraujo/dados-cubo-gelatinoso/main/module.json
 ```
 
-Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe a cor em *Configurações do Dice So Nice → Aparência → Sistema* (por exemplo **Cubo Gelatinoso (Rosa)** ou **Cubo Gelatinoso Animado (Rosa)**). O Mestre também pode escolher uma cor (parada ou animada) em **Dado padrão do mundo**, nas configurações do módulo.
+Ative o módulo no mundo (precisa do Dice So Nice ativo). Depois, cada jogador escolhe a cor em *Configurações do Dice So Nice → Aparência → Sistema* (no grupo **Cubo Gelatinoso**, por exemplo **Gelatina Rosa** ou **Gelatina Rosa Animada**). O Mestre também pode escolher uma cor (parada ou animada) em **Dado padrão do mundo**, nas configurações do módulo.
 
 Os dados usam o modelo 3D próprio, então a cor e o material escolhidos no Dice So Nice não mudam a aparência deles.
 
